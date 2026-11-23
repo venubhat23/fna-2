@@ -1,6 +1,16 @@
 class VendorPurchaseItem < ApplicationRecord
   belongs_to :vendor_purchase
   belongs_to :product
+  has_many :debit_note_items, dependent: :restrict_with_error
+
+  # Purchase lines here are product-level only (no pack-size variants); these
+  # keep the shared Debit Note code working.
+  def product_variant = nil
+  def product_variant_id = nil
+
+  def display_name
+    product&.name
+  end
 
   validates :quantity, presence: true, numericality: { greater_than: 0 }
   validates :purchase_price, presence: true, numericality: { greater_than: 0 }

@@ -649,6 +649,25 @@ Rails.application.routes.draw do
     get 'reports/financial', to: 'reports#financial'
     get 'reports/performance', to: 'reports#performance'
     get 'reports/enhanced_sales', to: 'reports#enhanced_sales'
+    get 'reports/gstr1', to: 'reports#gstr1', as: 'reports_gstr1'
+
+    # Returns & accounting: credit notes, debit notes, manual journals
+    resources :credit_notes, only: [:index, :new, :create, :show] do
+      collection { get :lookup_booking }
+    end
+    resources :debit_notes, only: [:index, :new, :create, :show] do
+      collection { get :lookup_purchase }
+    end
+    resources :manual_journals do
+      member do
+        patch :publish
+        patch :mark_draft
+        get :clone
+      end
+    end
+    resources :ledger_accounts, only: [:index, :show, :create, :update, :destroy] do
+      member { patch :toggle_active }
+    end
     get 'reports/product_selling', to: 'reports#product_selling'
     get 'reports/business_report', to: 'reports#business_report'
 

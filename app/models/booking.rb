@@ -6,6 +6,7 @@ class Booking < ApplicationRecord
   belongs_to :delivery_person, optional: true
   belongs_to :franchise, optional: true
   has_many :booking_items, dependent: :destroy
+  has_many :credit_notes, dependent: :restrict_with_error
   # has_one :order, dependent: :nullify  # Temporarily disabled until booking_id column is added to orders table
   has_many :booking_invoices, dependent: :destroy
   has_many :sale_items, dependent: :destroy
