@@ -540,6 +540,43 @@ class Admin::SubscriptionsController < Admin::ApplicationController
     render json: { success: false, message: "Error completing tasks: #{e.message}" }, status: :internal_server_error
   end
 
+  # Preview for the "C" button: how many of the currently filtered subscriptions still
+  # have pending/assigned tasks (within the month/delivery person filter, if set).
+  def complete_filtered_preview
+    total_subscriptions = filtered_subscriptions_scope.count
+    total_tasks, customers, subscriptions = complete_filtered_scope.pick(
+      Arel.sql('COUNT(*)'),
+      Arel.sql('COUNT(DISTINCT customer_id)'),
+      Arel.sql('COUNT(DISTINCT subscription_id)')
+    )
+    batches = (total_tasks.to_f / COMPLETE_TILL_TODAY_BATCH_SIZE).ceil
+
+    render json: {
+      success: true,
+      total_subscriptions: total_subscriptions,
+      pending_subscriptions: subscriptions,
+      total_tasks: total_tasks,
+      customers: customers,
+      subscriptions: subscriptions,
+      batch_size: COMPLETE_TILL_TODAY_BATCH_SIZE,
+      estimated_seconds: [(batches * COMPLETE_TILL_TODAY_SECONDS_PER_BATCH).ceil, 1].max
+    }
+  end
+
+  # Completes the next batch of the filtered pending tasks; callers repeat until remaining == 0.
+  def complete_filtered
+    ids = complete_filtered_scope.order(:id).limit(COMPLETE_TILL_TODAY_BATCH_SIZE).pluck(:id)
+    completed = ids.empty? ? 0 : MilkDeliveryTask.where(id: ids, status: %w[pending assigned])
+                                                  .update_all(status: 'completed', completed_at: Time.current, updated_at: Time.current)
+    remaining = complete_filtered_scope.count
+
+    Rails.logger.info "Complete filtered (#{list_state_params.except(:page).inspect}): #{completed} tasks completed, #{remaining} remaining"
+    render json: { success: true, completed: completed, remaining: remaining }
+  rescue => e
+    Rails.logger.error "Complete filtered error: #{e.message}"
+    render json: { success: false, message: "Error completing tasks: #{e.message}" }, status: :internal_server_error
+  end
+
   # Bulk complete subscriptions and their pending daily tasks
   def bulk_complete
     subscription_ids = params[:subscription_ids]
@@ -799,12 +836,7 @@ class Admin::SubscriptionsController < Admin::ApplicationController
   # parallel on the async query executor (config/application.rb) - on the cross-region
   # DB that's one round trip of wall time instead of four.
   def build_index_page_data
-    filtered = MilkSubscription.joins(:customer)
-    filtered = filter_by_status(filtered)
-    filtered = filter_by_date_range(filtered)
-    filtered = filter_by_month(filtered)
-    filtered = filter_by_customer(filtered)
-    filtered = filter_by_delivery_person(filtered)
+    filtered = filtered_subscriptions_scope
 
     # Ordered by the customer's row number; id breaks ties so the page-rows query and
     # the page_ids subquery below always agree on which 10 rows are on this page.
@@ -960,6 +992,30 @@ class Admin::SubscriptionsController < Admin::ApplicationController
     end
 
     dates.sort
+  end
+
+  # The list's filtered subscriptions (status/date range/month/customer/delivery person).
+  def filtered_subscriptions_scope
+    filtered = MilkSubscription.joins(:customer)
+    filtered = filter_by_status(filtered)
+    filtered = filter_by_date_range(filtered)
+    filtered = filter_by_month(filtered)
+    filtered = filter_by_customer(filtered)
+    filtered = filter_by_delivery_person(filtered)
+    filtered
+  end
+
+  # Pending/assigned tasks of the filtered subscriptions. With a month and/or delivery
+  # person filter, only that month's / that person's tasks, so completing a filtered
+  # view doesn't touch other months or other delivery people's tasks.
+  def complete_filtered_scope
+    tasks = MilkDeliveryTask.where(status: %w[pending assigned], subscription_id: filtered_subscriptions_scope.select(:id))
+    if params[:month].present?
+      range_start = Date.new(Date.current.year, params[:month].to_i, 1)
+      tasks = tasks.where(delivery_date: range_start..range_start.end_of_month)
+    end
+    tasks = tasks.where(delivery_person_id: params[:delivery_person_id]) if params[:delivery_person_id].present?
+    tasks
   end
 
   def complete_till_today_range

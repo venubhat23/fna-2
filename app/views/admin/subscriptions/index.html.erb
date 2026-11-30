@@ -428,6 +428,13 @@
           <%= form.submit "Search", class: "btn btn-outline-primary d-none" %>
         <% end %>
 
+        <!-- Complete the filtered records' pending tasks -->
+        <% if params[:status].present? || params[:customer_id].present? || params[:delivery_person_id].present? || params[:month].present? || params[:start_date].present? %>
+          <button type="button" class="btn btn-success fw-bold" style="min-width: 42px;"
+                  title="Complete pending tasks of these filtered subscriptions"
+                  onclick="openCompleteFiltered()">C</button>
+        <% end %>
+
         <!-- Clear Filters Button -->
         <% if params[:status].present? || params[:customer_id].present? || params[:delivery_person_id].present? || params[:search].present? || params[:month].present? %>
           <%= link_to admin_subscriptions_path, class: "btn btn-outline-secondary", title: "Clear all filters" do %>
@@ -1255,7 +1262,7 @@
   <div class="modal-dialog modal-dialog-centered">
     <div class="modal-content ctt-content">
       <div class="modal-header border-0 pb-0">
-        <h5 class="modal-title"><i class="bi bi-calendar-check me-2"></i>Complete Till Today</h5>
+        <h5 class="modal-title" id="cttTitle"><i class="bi bi-calendar-check me-2"></i>Complete Till Today</h5>
         <button type="button" class="btn-close" id="cttCloseBtn" data-bs-dismiss="modal" aria-label="Close"></button>
       </div>
       <div class="modal-body">
@@ -1268,16 +1275,21 @@
 
         <!-- Step 2: preview -->
         <div id="cttPreview" class="d-none">
-          <div class="ctt-range mb-3">
+          <div class="ctt-range mb-3" id="cttRangeBox">
             <i class="bi bi-calendar-range me-2"></i>
             <strong id="cttStart"></strong> <span class="mx-1">to</span> <strong id="cttEnd"></strong>
+          </div>
+          <div class="ctt-range mb-3 d-none" id="cttFilterBox">
+            <div class="ctt-pending-big"><span id="cttPendingSubs">0</span> <small>of</small> <span id="cttTotalSubs">0</span></div>
+            <div>subscriptions are <strong>pending</strong> with this filter</div>
+            <div class="small text-muted mt-1" id="cttFilterLabel"></div>
           </div>
           <div class="row g-2 text-center mb-3">
             <div class="col-4"><div class="ctt-stat"><div class="ctt-stat-num" id="cttCustomers">0</div><small>Customers</small></div></div>
             <div class="col-4"><div class="ctt-stat"><div class="ctt-stat-num" id="cttTasks">0</div><small>Delivery tasks</small></div></div>
             <div class="col-4"><div class="ctt-stat"><div class="ctt-stat-num" id="cttSubs">0</div><small>Subscriptions</small></div></div>
           </div>
-          <p class="mb-1">All <strong>pending</strong> and <strong>assigned</strong> delivery tasks in this range will be marked as <strong>completed</strong>. This cannot be undone in bulk.</p>
+          <p class="mb-1">All <strong>pending</strong> and <strong>assigned</strong> delivery tasks <span id="cttScopeText">in this range</span> will be marked as <strong>completed</strong>. This cannot be undone in bulk.</p>
           <p class="text-muted mb-0"><i class="bi bi-clock me-1"></i>Estimated time: <strong id="cttEstimate"></strong></p>
         </div>
 
@@ -1307,7 +1319,7 @@
       <div class="modal-footer border-0 pt-0">
         <button type="button" class="btn btn-secondary" id="cttCancelBtn" data-bs-dismiss="modal">Cancel</button>
         <button type="button" class="btn btn-success d-none" id="cttStartBtn" onclick="startCompleteTillToday()">
-          <i class="bi bi-check-all me-1"></i>Complete All
+          <i class="bi bi-check-all me-1"></i><span id="cttStartText">Complete All</span>
         </button>
         <button type="button" class="btn btn-primary d-none" id="cttDoneBtn" onclick="window.location.reload()">Done</button>
       </div>
@@ -1325,6 +1337,8 @@
 .ctt-bar { height: 16px; border-radius: 8px; }
 .ctt-bar .progress-bar { transition: width .4s ease; }
 .ctt-result-icon { font-size: 3.5rem; line-height: 1; }
+.ctt-pending-big { font-size: 2.2rem; font-weight: 800; color: #b45309; line-height: 1.1; }
+.ctt-pending-big small { font-size: 1rem; font-weight: 600; color: #6c757d; }
 </style>
 
 <script>
@@ -2471,6 +2485,37 @@ function bulkCompleteSubscriptions() {
 }
 // ---- Complete Till Today (1st of this month -> today) ----
 let cttState = { total: 0, done: 0, running: false, startedAt: 0, timer: null };
+// 'today' = Complete Till Today; 'filtered' = the "C" button (current list filters).
+let cttMode = { previewUrl: '/admin/subscriptions/complete_till_today_preview', runUrl: '/admin/subscriptions/complete_till_today', filtered: false };
+
+// Current list filters (from the URL) as a query string, without page/search.
+function cttFilterQuery() {
+  const params = new URLSearchParams(window.location.search);
+  const out = new URLSearchParams();
+  ['status', 'start_date', 'end_date', 'month', 'customer_id', 'delivery_person_id'].forEach(k => {
+    if (params.get(k)) out.set(k, params.get(k));
+  });
+  return out.toString();
+}
+
+function cttFilterLabel() {
+  const parts = [];
+  ['status', 'month', 'customer_id', 'delivery_person_id'].forEach(name => {
+    const el = document.querySelector(`select[name="${name}"]`);
+    if (el && el.value) parts.push(el.options[el.selectedIndex].text);
+  });
+  return parts.join(' · ');
+}
+
+function openCompleteFiltered() {
+  const q = cttFilterQuery();
+  cttMode = {
+    previewUrl: '/admin/subscriptions/complete_filtered_preview?' + q,
+    runUrl: '/admin/subscriptions/complete_filtered?' + q,
+    filtered: true
+  };
+  cttOpen();
+}
 
 function cttShow(step) {
   ['cttLoading', 'cttPreview', 'cttProgress', 'cttResult'].forEach(id =>
@@ -2505,6 +2550,18 @@ function cttShowResult(ok, title, text) {
 }
 
 function openCompleteTillToday() {
+  cttMode = { previewUrl: '/admin/subscriptions/complete_till_today_preview', runUrl: '/admin/subscriptions/complete_till_today', filtered: false };
+  cttOpen();
+}
+
+function cttOpen() {
+  const f = cttMode.filtered;
+  document.getElementById('cttTitle').innerHTML = f
+    ? '<i class="bi bi-funnel me-2"></i>Complete Filtered Records'
+    : '<i class="bi bi-calendar-check me-2"></i>Complete Till Today';
+  document.getElementById('cttRangeBox').classList.toggle('d-none', f);
+  document.getElementById('cttFilterBox').classList.toggle('d-none', !f);
+  document.getElementById('cttScopeText').textContent = f ? 'of these subscriptions (within the selected month / delivery person)' : 'in this range';
   const modalEl = document.getElementById('completeTillTodayModal');
   // Re-parent to <body> so an ancestor's stacking context can't put the backdrop above the modal
   if (modalEl.parentElement !== document.body) document.body.appendChild(modalEl);
@@ -2513,19 +2570,29 @@ function openCompleteTillToday() {
   cttSetButtons({ cancel: true });
   modal.show();
 
-  fetch('/admin/subscriptions/complete_till_today_preview', { headers: { 'Accept': 'application/json' } })
+  fetch(cttMode.previewUrl, { headers: { 'Accept': 'application/json' } })
     .then(r => r.json())
     .then(data => {
       if (!data.success) throw new Error(data.message || 'Could not load preview');
       cttState.total = data.total_tasks;
-      document.getElementById('cttStart').textContent = cttFormatDate(data.start_date);
-      document.getElementById('cttEnd').textContent = cttFormatDate(data.end_date);
+      if (cttMode.filtered) {
+        document.getElementById('cttPendingSubs').textContent = data.pending_subscriptions;
+        document.getElementById('cttTotalSubs').textContent = data.total_subscriptions;
+        document.getElementById('cttFilterLabel').textContent = cttFilterLabel();
+        document.getElementById('cttStartText').textContent = `Complete these ${data.pending_subscriptions} records`;
+      } else {
+        document.getElementById('cttStart').textContent = cttFormatDate(data.start_date);
+        document.getElementById('cttEnd').textContent = cttFormatDate(data.end_date);
+        document.getElementById('cttStartText').textContent = 'Complete All';
+      }
       document.getElementById('cttCustomers').textContent = data.customers;
       document.getElementById('cttTasks').textContent = data.total_tasks;
       document.getElementById('cttSubs').textContent = data.subscriptions;
 
       if (data.total_tasks === 0) {
-        cttShowResult(true, 'Nothing to complete', 'There are no pending delivery tasks between these dates.');
+        cttShowResult(true, 'Nothing to complete', cttMode.filtered
+          ? `All ${data.total_subscriptions} subscriptions with this filter are already completed.`
+          : 'There are no pending delivery tasks between these dates.');
         return;
       }
       document.getElementById('cttEstimate').textContent = `roughly ${cttFormatDuration(data.estimated_seconds)}`;
@@ -2565,7 +2632,7 @@ async function startCompleteTillToday() {
   try {
     let remaining = cttState.total;
     while (remaining > 0) {
-      const res = await fetch('/admin/subscriptions/complete_till_today', {
+      const res = await fetch(cttMode.runUrl, {
         method: 'POST',
         headers: { 'Accept': 'application/json', 'Content-Type': 'application/json', 'X-CSRF-Token': csrf }
       });
@@ -2581,7 +2648,8 @@ async function startCompleteTillToday() {
     cttRender();
     clearInterval(cttState.timer);
     const took = cttFormatDuration((Date.now() - cttState.startedAt) / 1000);
-    cttShowResult(true, 'All done!', `${cttState.total} delivery tasks marked as completed in ${took}.`);
+    cttShowResult(true, 'All done!', `${cttState.total} delivery tasks marked as completed in ${took}. Refreshing…`);
+    setTimeout(() => window.location.reload(), 1500);
   } catch (err) {
     clearInterval(cttState.timer);
     cttShowResult(false, 'Stopped before finishing', `${err.message} ${cttState.done} of ${cttState.total} tasks were completed. You can run it again to finish the rest.`);

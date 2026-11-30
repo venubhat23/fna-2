@@ -403,6 +403,8 @@ Rails.application.routes.draw do
         post :bulk_complete
         get :complete_till_today_preview
         post :complete_till_today
+        get :complete_filtered_preview
+        post :complete_filtered
         delete :delete_all
       end
     end
@@ -650,6 +652,8 @@ Rails.application.routes.draw do
     get 'reports/performance', to: 'reports#performance'
     get 'reports/enhanced_sales', to: 'reports#enhanced_sales'
     get 'reports/gstr1', to: 'reports#gstr1', as: 'reports_gstr1'
+    get 'reports/product_sales', to: 'reports#product_sales', as: 'reports_product_sales'
+    get 'reports/customer_bookings', to: 'reports#customer_bookings', as: 'reports_customer_bookings'
 
     # Returns & accounting: credit notes, debit notes, manual journals
     resources :credit_notes, only: [:index, :new, :create, :show] do
