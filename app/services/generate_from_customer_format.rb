@@ -5,6 +5,8 @@ class GenerateFromCustomerFormat
   #   GenerateFromCustomerFormat.month           # current month/year
   #   GenerateFromCustomerFormat.month(9)        # month 9 of the current year
   #   GenerateFromCustomerFormat.month(8, 2026)  # explicit month + year
+  #   GenerateFromCustomerFormat.month(12, 2026, only_milk: true)
+  #                                              # only formats whose product has product_type 'Milk'
   #
   # This is the "generate straight from Customer Format" routine — the
   # alternative to CopyFromLastMonth, which instead clones the prior month's
@@ -33,7 +35,7 @@ class GenerateFromCustomerFormat
   # verified/reconnected before the next format. Every step skips work that's
   # already done, so it's safe to just call .month again to pick up anything
   # still missing (including retrying whatever failed).
-  def self.month(target_month = Date.current.month, target_year = Date.current.year)
+  def self.month(target_month = Date.current.month, target_year = Date.current.year, only_milk: false)
     target_start = Date.new(target_year, target_month, 1)
     target_end   = target_start.end_of_month
 
@@ -49,7 +51,10 @@ class GenerateFromCustomerFormat
     end
 
     begin
-    CustomerFormat.active.includes(:customer, :product, :delivery_person).find_each do |cf|
+    formats = CustomerFormat.active.includes(:customer, :product, :delivery_person)
+    formats = formats.joins(:product).where(products: { product_type: 'Milk' }) if only_milk
+
+    formats.find_each do |cf|
       wanted_dates = calculate_task_dates(cf, target_start, target_end)
 
       if wanted_dates.empty?
@@ -142,7 +147,7 @@ class GenerateFromCustomerFormat
     end
 
     print_summary(
-      target_start,
+      target_start, only_milk,
       created_subscriptions, resumed_subscriptions, created_tasks, skipped_formats,
       failures
     )
@@ -230,7 +235,7 @@ class GenerateFromCustomerFormat
   private_class_method :calculate_weekly_tasks
 
   def self.print_summary(
-    target_start,
+    target_start, only_milk,
     created_subscriptions, resumed_subscriptions, created_tasks, skipped_formats,
     failures
   )
@@ -239,6 +244,7 @@ class GenerateFromCustomerFormat
     puts "GenerateFromCustomerFormat summary — #{failures.empty? ? 'SUCCESS' : "COMPLETED WITH #{failures.size} FAILURE(S)"}"
     puts "=" * 60
     puts "Target month:          #{target_start.strftime('%B %Y')}"
+    puts "Products:              #{only_milk ? 'Milk only' : 'all'}"
     puts "Subscriptions created: #{created_subscriptions}"
     puts "Subscriptions resumed: #{resumed_subscriptions} (already existed from an earlier run; missing tasks added, no duplicate created)"
     puts "Delivery tasks created: #{created_tasks}"
