@@ -1238,7 +1238,8 @@ class Admin::InvoicesController < Admin::ApplicationController
 
   def invoice_params
     params.require(:invoice).permit(:invoice_date, :due_date, :status, :payment_status, :total_amount,
-                                   invoice_items_attributes: [:id, :product_id, :description, :quantity, :unit_price, :total_amount, :_destroy])
+                                   invoice_items_attributes: [:id, :product_id, :description, :quantity, :unit_price, :total_amount,
+                                                              :discount_type, :discount_value, :original_unit_price, :_destroy])
   end
 
   def update_related_booking_stock(original_quantities)

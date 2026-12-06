@@ -666,6 +666,9 @@
                       <% if item.description.present? && item.description != product_name && item.product&.name.present? %>
                         <br><span class="description"><%= item.description %></span>
                       <% end %>
+                      <% if item.respond_to?(:discount_label) && item.discount_label %>
+                        <br><span class="description" style="color:#047857;">MRP ₹<%= '%.2f' % item.list_unit_price.to_f %> · <%= item.discount_label %></span>
+                      <% end %>
                     </div>
                   </td>
                   <td class="center-align"><%= item.product&.hsn_code || '-' %></td>

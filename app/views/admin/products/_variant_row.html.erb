@@ -36,13 +36,15 @@
     </div>
   </div>
 
-  <div class="toggle-container">
-    <div class="toggle-switch">
+  <%# The whole row is a <label> wrapping the hidden checkbox, so clicking the switch or the
+      text toggles it. (Rows repeat, so a fixed id + for="" can't be used here.) %>
+  <label class="toggle-container" style="cursor: pointer;">
+    <span class="toggle-switch" style="display: inline-block; flex-shrink: 0;">
       <%= vf.check_box :discount_enabled, class: "variant-discount-toggle" %>
-      <label class="toggle-slider"></label>
-    </div>
-    <div><strong>Enable Discount</strong></div>
-  </div>
+      <span class="toggle-slider"></span>
+    </span>
+    <span><strong>Enable Discount</strong></span>
+  </label>
 
   <div class="variant-discount-config form-grid form-grid-2" style="display: none;">
     <div class="form-group">

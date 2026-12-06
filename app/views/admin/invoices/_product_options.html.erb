@@ -1,0 +1,35 @@
+<%# Options for an invoice line's product picker: each product, followed by its
+    quantity variants (sizes). Values are "p-<product id>" / "v-<variant id>"; the
+    product id that gets saved travels in data-product-id (copied into the row's
+    hidden [product_id] field by updateProductPrice). invoice_items has no variant
+    column, so a picked variant is recorded through the description ("Name - 200 Gram").
+    locals: products, selected_key (e.g. "p-12" / "v-40" / nil) %>
+<% products.each do |product| %>
+  <option value="p-<%= product.id %>"
+          data-product-id="<%= product.id %>"
+          data-price="<%= product.selling_price %>"
+          data-description="<%= product.name %>"
+          data-sku="<%= product.sku %>"
+          data-category="<%= product.category&.name %>"
+          data-unit="<%= product.unit_type %>"
+          data-variant-count="<%= product.has_multiple_quantities? ? product.product_variants.size : 0 %>"
+          <%= 'selected' if selected_key == "p-#{product.id}" %>>
+    <%= product.name %> - ₹<%= product.selling_price %>/<%= product.unit_type %>
+  </option>
+  <% if product.has_multiple_quantities? %>
+    <% product.sorted_variants.each do |v| %>
+      <option value="v-<%= v.id %>"
+              data-product-id="<%= product.id %>"
+              data-variant-label="<%= v.label %>"
+              data-price="<%= v.effective_price %>"
+              data-description="<%= product.name %> - <%= v.label %>"
+              data-product-name="<%= product.name %>"
+              data-sku="<%= product.sku %>"
+              data-category="<%= product.category&.name %>"
+              data-stock="<%= v.available_stock.to_i %>"
+              <%= 'selected' if selected_key == "v-#{v.id}" %>>
+        <%= product.name %> - <%= v.label %> - ₹<%= v.effective_price %>
+      </option>
+    <% end %>
+  <% end %>
+<% end %>

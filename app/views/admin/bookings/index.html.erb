@@ -73,6 +73,34 @@
   color: #4a148c;
 }
 
+/* Send Invoice icon - teal (WhatsApp message with the invoice links) */
+.action-icon.send-invoice {
+  background: #e0f2f1;
+  color: #00796b;
+}
+.action-icon.send-invoice:hover {
+  background: #00796b;
+  color: #ffffff;
+}
+
+/* WhatsApp quick buttons: "R" reminders + Payment Thank You */
+.wa-r-btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 22px; height: 20px; padding: 0 6px; border-radius: 6px;
+  background: #25D366; color: #fff !important; font-size: .7rem; font-weight: 800;
+  text-decoration: none; line-height: 1; vertical-align: middle;
+  box-shadow: 0 1px 2px rgba(37, 211, 102, .35);
+}
+.wa-r-btn:hover { background: #1da851; }
+.wa-thanks-btn {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 3px 10px; border-radius: 999px;
+  background: #25D366; color: #fff !important; font-size: .72rem; font-weight: 600;
+  text-decoration: none; white-space: nowrap;
+  box-shadow: 0 1px 3px rgba(37, 211, 102, .35);
+}
+.wa-thanks-btn:hover { background: #1da851; }
+
 .action-icon i {
   font-size: 14px;
 }
@@ -392,7 +420,15 @@
                       <i class="bi bi-cart text-primary"></i>
                     </div>
                     <div>
-                      <h6 class="mb-0">#<%= booking.booking_number %></h6>
+                      <h6 class="mb-0 d-flex align-items-center gap-1">
+                        #<%= booking.booking_number %>
+                        <% unless %w[delivered completed cancelled returned].include?(booking.status.to_s) %>
+                          <% if (delivery_reminder_url = booking_delivery_reminder_whatsapp_url(booking)) %>
+                            <a href="<%= delivery_reminder_url %>" target="_blank" rel="noopener" class="wa-r-btn"
+                               title="Send delivery reminder (delivery tomorrow) on WhatsApp">R</a>
+                          <% end %>
+                        <% end %>
+                      </h6>
                       <small class="text-muted">
                         <i class="bi bi-calendar3 me-1"></i><%= booking.created_at.strftime("%d %b %Y, %I:%M %p") if booking.created_at %>
                       </small>
@@ -499,6 +535,25 @@
                           <small class="text-muted">Method: TBD</small>
                         <% end %>
                       </div>
+                      <% pay_status = booking.payment_status.to_s %>
+                      <% if %w[paid partially_paid].include?(pay_status) && (thanks_url = booking_payment_thanks_whatsapp_url(booking)) %>
+                        <div class="mt-1 d-flex align-items-center gap-1">
+                          <a href="<%= thanks_url %>" target="_blank" rel="noopener" class="wa-thanks-btn"
+                             title="Acknowledge payment and send a thank-you note on WhatsApp">
+                            <i class="bi bi-whatsapp"></i>Payment Thank You
+                          </a>
+                          <% if pay_status == 'partially_paid' && (reminder_url = booking_payment_reminder_whatsapp_url(booking)) %>
+                            <a href="<%= reminder_url %>" target="_blank" rel="noopener" class="wa-r-btn"
+                               title="Send payment reminder for the balance on WhatsApp">R</a>
+                          <% end %>
+                        </div>
+                      <% elsif !%w[paid refunded].include?(pay_status) && (reminder_url = booking_payment_reminder_whatsapp_url(booking)) %>
+                        <div class="mt-1 d-flex align-items-center gap-1">
+                          <a href="<%= reminder_url %>" target="_blank" rel="noopener" class="wa-r-btn"
+                             title="Send payment reminder on WhatsApp">R</a>
+                          <small class="text-muted">Payment reminder</small>
+                        </div>
+                      <% end %>
                     </div>
                   </div>
                 </td>
@@ -596,6 +651,12 @@
                         <%= link_to "#", class: "action-icon text-muted", title: "No Invoice Generated" do %>
                           <i class="bi bi-receipt-cutoff"></i>
                         <% end %>
+                      <% end %>
+                      <% if (send_invoice_url = booking_send_invoice_whatsapp_url(booking)) %>
+                        <a href="<%= send_invoice_url %>" class="action-icon send-invoice" target="_blank" rel="noopener"
+                           title="<%= booking.has_invoice? ? 'Send Invoice on WhatsApp' : 'Send booking details on WhatsApp' %>">
+                          <i class="bi bi-send"></i>
+                        </a>
                       <% end %>
                     </div>
                   </div>

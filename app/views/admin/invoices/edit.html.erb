@@ -1,5 +1,16 @@
 <%# Loaded once for every line item's dropdown and the new-line template (was one query per row). %>
-<% invoice_product_options = Product.active.includes(:category).order(:name).to_a %>
+<% invoice_product_options = Product.active.includes(:category, :product_variants).order(:name).to_a %>
+<%
+  # Which option a saved line shows: its size when the description names one ("Name - 200 Gram"), else the product.
+  invoice_products_by_id = invoice_product_options.index_by(&:id)
+  invoice_option_key = lambda do |item|
+    product = invoice_products_by_id[item.product_id]
+    next nil unless product
+    desc = item.description.to_s.strip.downcase
+    variant = product.has_multiple_quantities? && product.product_variants.find { |v| desc == "#{product.name} - #{v.label}".downcase }
+    variant ? "v-#{variant.id}" : "p-#{product.id}"
+  end
+%>
 <div class="d-flex justify-content-between align-items-center mb-4">
   <div>
     <h2 class="mb-1">Edit Invoice</h2>
@@ -85,49 +96,59 @@
             <% @invoice_items.each_with_index do |item, index| %>
               <div class="line-item-row" data-index="<%= index %>">
                 <div class="row g-3 align-items-end">
-                  <div class="col-md-5">
+                  <div class="col-12 col-lg-4">
                     <label class="form-label">Product</label>
-                    <select name="invoice[invoice_items_attributes][<%= index %>][product_id]" class="form-select product-select" data-current-product="<%= item.product_id %>" onchange="updateProductPrice(this)">
+                    <select class="form-select product-select" onchange="updateProductPrice(this)">
                       <option value="">Select Product...</option>
-                      <% invoice_product_options.each do |product| %>
-                        <option value="<%= product.id %>"
-                                data-price="<%= product.selling_price %>"
-                                data-description="<%= product.name %>"
-                                data-sku="<%= product.sku %>"
-                                data-category="<%= product.category&.name %>"
-                                data-unit="<%= product.unit_type %>"
-                                <%= 'selected' if item.product_id == product.id %>>
-                          <%= product.name %> - ₹<%= product.selling_price %>/<%= product.unit_type %>
-                        </option>
-                      <% end %>
+                      <%= render 'admin/invoices/product_options', products: invoice_product_options, selected_key: invoice_option_key.call(item) %>
                     </select>
+                    <input type="hidden" class="product-id-input" name="invoice[invoice_items_attributes][<%= index %>][product_id]" value="<%= item.product_id %>">
                   </div>
-                  <div class="col-md-2">
-                    <label class="form-label">Quantity</label>
+                  <div class="col-6 col-md-2 col-lg-1">
+                    <label class="form-label">Qty</label>
                     <input type="number"
                            name="invoice[invoice_items_attributes][<%= index %>][quantity]"
                            value="<%= item.quantity %>"
                            min="0.5"
                            step="0.5"
                            class="form-control quantity-input"
+                           oninput="calculateLineTotal(this)"
                            onchange="calculateLineTotal(this)"
                            required>
                   </div>
-                  <div class="col-md-2">
-                    <label class="form-label">Unit Price</label>
+                  <div class="col-6 col-md-3 col-lg-2">
+                    <label class="form-label">Price</label>
                     <div class="input-group">
                       <span class="input-group-text">₹</span>
                       <input type="number"
-                             name="invoice[invoice_items_attributes][<%= index %>][unit_price]"
-                             value="<%= item.unit_price %>"
+                             name="invoice[invoice_items_attributes][<%= index %>][original_unit_price]"
+                             value="<%= (item.original_unit_price.presence || item.unit_price) %>"
                              step="0.01"
                              min="0"
-                             class="form-control unit-price-input"
-                             onchange="calculateLineTotal(this)"
+                             class="form-control list-price-input"
+                             oninput="applyLineDiscount(this)"
                              required>
                     </div>
                   </div>
-                  <div class="col-md-2">
+                  <div class="col-7 col-md-4 col-lg-2 line-discount-col">
+                    <label class="form-label">Discount</label>
+                    <div class="input-group line-discount-group">
+                      <select name="invoice[invoice_items_attributes][<%= index %>][discount_type]" class="form-select discount-type-input" onchange="applyLineDiscount(this)">
+                        <option value="" <%= 'selected' if item.discount_type.to_s == '' %>>None</option>
+                        <option value="percentage" <%= 'selected' if item.discount_type.to_s == 'percentage' %>>%</option>
+                        <option value="fixed" <%= 'selected' if item.discount_type.to_s == 'fixed' %>>₹</option>
+                      </select>
+                      <input type="number"
+                             name="invoice[invoice_items_attributes][<%= index %>][discount_value]"
+                             value="<%= item.discount_value %>"
+                             step="0.01" min="0" placeholder="0"
+                             class="form-control discount-value-input"
+                             oninput="applyLineDiscount(this)">
+                    </div>
+                    <small class="line-net-hint">Net ₹<span class="net-price-display"><%= sprintf('%.2f', item.unit_price.to_f) %></span>/unit<span class="line-saving"></span></small>
+                    <input type="hidden" name="invoice[invoice_items_attributes][<%= index %>][unit_price]" value="<%= item.unit_price %>" class="unit-price-input">
+                  </div>
+                  <div class="col-5 col-md-3 col-lg-2">
                     <label class="form-label">Total</label>
                     <div class="input-group">
                       <span class="input-group-text">₹</span>
@@ -139,8 +160,8 @@
                              readonly>
                     </div>
                   </div>
-                  <div class="col-md-1">
-                    <button type="button" class="btn btn-outline-danger btn-sm" onclick="removeLineItem(this)" title="Remove Item">
+                  <div class="col-12 col-lg-1 text-end text-lg-start">
+                    <button type="button" class="btn btn-outline-danger btn-sm line-remove-btn" onclick="removeLineItem(this)" title="Remove Item">
                       <i class="bi bi-trash"></i>
                     </button>
                   </div>
@@ -165,35 +186,28 @@
             <div id="line-item-template" style="display: none;">
               <div class="line-item-row" data-index="">
                 <div class="row g-3 align-items-end">
-                  <div class="col-md-5">
+                  <div class="col-12 col-lg-4">
                     <label class="form-label">Product</label>
-                    <select name="" class="form-select product-select" onchange="updateProductPrice(this)">
+                    <select class="form-select product-select" onchange="updateProductPrice(this)">
                       <option value="">Select Product...</option>
-                      <% invoice_product_options.each do |product| %>
-                        <option value="<%= product.id %>"
-                                data-price="<%= product.selling_price %>"
-                                data-description="<%= product.name %>"
-                                data-sku="<%= product.sku %>"
-                                data-category="<%= product.category&.name %>"
-                                data-unit="<%= product.unit_type %>">
-                          <%= product.name %> - ₹<%= product.selling_price %>/<%= product.unit_type %>
-                        </option>
-                      <% end %>
+                      <%= render 'admin/invoices/product_options', products: invoice_product_options, selected_key: nil %>
                     </select>
+                    <input type="hidden" class="product-id-input" name="" value="">
                   </div>
-                  <div class="col-md-2">
-                    <label class="form-label">Quantity</label>
+                  <div class="col-6 col-md-2 col-lg-1">
+                    <label class="form-label">Qty</label>
                     <input type="number"
                            name=""
                            value="0.5"
                            min="0.5"
                            step="0.5"
                            class="form-control quantity-input"
+                           oninput="calculateLineTotal(this)"
                            onchange="calculateLineTotal(this)"
                            required>
                   </div>
-                  <div class="col-md-2">
-                    <label class="form-label">Unit Price</label>
+                  <div class="col-6 col-md-3 col-lg-2">
+                    <label class="form-label">Price</label>
                     <div class="input-group">
                       <span class="input-group-text">₹</span>
                       <input type="number"
@@ -201,12 +215,30 @@
                              value="0"
                              step="0.01"
                              min="0"
-                             class="form-control unit-price-input"
-                             onchange="calculateLineTotal(this)"
+                             class="form-control list-price-input"
+                             oninput="applyLineDiscount(this)"
                              required>
                     </div>
                   </div>
-                  <div class="col-md-2">
+                  <div class="col-7 col-md-4 col-lg-2 line-discount-col">
+                    <label class="form-label">Discount</label>
+                    <div class="input-group line-discount-group">
+                      <select name="" class="form-select discount-type-input" onchange="applyLineDiscount(this)">
+                        <option value="" >None</option>
+                        <option value="percentage" >%</option>
+                        <option value="fixed" >₹</option>
+                      </select>
+                      <input type="number"
+                             name=""
+                             value=""
+                             step="0.01" min="0" placeholder="0"
+                             class="form-control discount-value-input"
+                             oninput="applyLineDiscount(this)">
+                    </div>
+                    <small class="line-net-hint">Net ₹<span class="net-price-display">0.00</span>/unit<span class="line-saving"></span></small>
+                    <input type="hidden" name="" value="0" class="unit-price-input">
+                  </div>
+                  <div class="col-5 col-md-3 col-lg-2">
                     <label class="form-label">Total</label>
                     <div class="input-group">
                       <span class="input-group-text">₹</span>
@@ -218,8 +250,8 @@
                              readonly>
                     </div>
                   </div>
-                  <div class="col-md-1">
-                    <button type="button" class="btn btn-outline-danger btn-sm" onclick="removeLineItem(this)" title="Remove Item">
+                  <div class="col-12 col-lg-1 text-end text-lg-start">
+                    <button type="button" class="btn btn-outline-danger btn-sm line-remove-btn" onclick="removeLineItem(this)" title="Remove Item">
                       <i class="bi bi-trash"></i>
                     </button>
                   </div>
@@ -280,6 +312,11 @@
           <div class="d-flex justify-content-between align-items-center mb-2">
             <span class="text-muted">Subtotal</span>
             <span class="fw-medium" id="subtotal-display">₹<%= number_with_delimiter(@invoice.total_amount.round) %></span>
+          </div>
+
+          <div class="d-flex justify-content-between align-items-center mb-2 text-success" id="line-discount-summary" style="display: none !important;">
+            <span><i class="bi bi-tags me-1"></i>Product discounts</span>
+            <span class="fw-semibold" id="line-discount-display">−₹0.00</span>
           </div>
 
           <div class="d-flex justify-content-between align-items-center mb-3">
@@ -376,9 +413,13 @@ function addNewLineItem() {
 function getFieldName(input) {
   const classList = Array.from(input.classList);
 
-  if (classList.includes('product-select')) return '[product_id]';
+  if (classList.includes('product-id-input')) return '[product_id]';
+  if (classList.includes('product-select')) return ''; // picker only; the hidden input carries product_id
   if (classList.includes('quantity-input')) return '[quantity]';
   if (classList.includes('unit-price-input')) return '[unit_price]';
+  if (classList.includes('list-price-input')) return '[original_unit_price]';
+  if (classList.includes('discount-type-input')) return '[discount_type]';
+  if (classList.includes('discount-value-input')) return '[discount_value]';
   if (classList.includes('line-total')) return '[total_amount]';
   if (input.placeholder && input.placeholder.includes('description')) return '[description]';
 
@@ -429,28 +470,76 @@ function removeLineItem(button) {
 function updateProductPrice(selectElement) {
   const selectedOption = selectElement.options[selectElement.selectedIndex];
   const lineItem = selectElement.closest('.line-item-row');
-  const unitPriceInput = lineItem.querySelector('.unit-price-input');
+  const listPriceInput = lineItem.querySelector('.list-price-input');
   const descriptionInput = lineItem.querySelector('input[placeholder*="description"]');
+  const productIdInput = lineItem.querySelector('.product-id-input');
+  if (productIdInput) productIdInput.value = selectedOption.dataset.productId || '';
 
   if (selectedOption.value) {
     const price = selectedOption.getAttribute('data-price');
     const description = selectedOption.getAttribute('data-description');
 
-    unitPriceInput.value = price || 0;
+    listPriceInput.value = price || 0;
     if (descriptionInput && description) {
       descriptionInput.value = description;
     }
-
-    calculateLineTotal(unitPriceInput);
   } else {
-    unitPriceInput.value = 0;
-    calculateLineTotal(unitPriceInput);
+    listPriceInput.value = 0;
   }
+  applyLineDiscount(listPriceInput);
 }
 
-// Calculate line total
+// Net unit price = list price minus the line's discount (% of price, or ₹ off the
+// whole line spread over the quantity). The net goes into the hidden unit_price,
+// which is what gets charged and what every total / GST figure is based on.
+function applyLineDiscount(changedElement) {
+  const lineItem = changedElement.closest('.line-item-row');
+  const listInput = lineItem.querySelector('.list-price-input');
+  const unitPriceInput = lineItem.querySelector('.unit-price-input');
+  const typeInput = lineItem.querySelector('.discount-type-input');
+  const valueInput = lineItem.querySelector('.discount-value-input');
+  const netDisplay = lineItem.querySelector('.net-price-display');
+  const savingDisplay = lineItem.querySelector('.line-saving');
+  const qty = parseFloat(lineItem.querySelector('.quantity-input').value) || 0;
+
+  const list = parseFloat(listInput.value) || 0;
+  const type = typeInput ? typeInput.value : '';
+  let val = parseFloat(valueInput && valueInput.value) || 0;
+  if (valueInput) {
+    valueInput.disabled = !type;
+    valueInput.max = type === 'percentage' ? 100 : '';
+    valueInput.placeholder = type === 'percentage' ? '%' : (type === 'fixed' ? '₹ off' : '0');
+  }
+
+  let net = list;
+  if (type && val > 0) {
+    if (type === 'percentage') {
+      if (val > 100) { val = 100; valueInput.value = 100; }
+      net = list * (1 - val / 100);
+    } else {
+      net = list - (qty > 0 ? val / qty : val);
+    }
+  }
+  net = Math.max(0, Math.round(net * 100) / 100);
+
+  unitPriceInput.value = net.toFixed(2);
+  if (netDisplay) netDisplay.textContent = net.toFixed(2);
+  const saved = (list - net) * qty;
+  if (savingDisplay) savingDisplay.textContent = saved > 0.004 ? ` · saves ₹${saved.toFixed(2)}` : '';
+  lineItem.classList.toggle('has-line-discount', saved > 0.004);
+
+  const quantity = qty;
+  lineItem.querySelector('.line-total').value = (quantity * net).toFixed(2);
+  updateInvoiceTotal();
+}
+
+// Calculate line total (quantity changes can change a ₹-off discount's per-unit split)
 function calculateLineTotal(changedElement) {
   const lineItem = changedElement.closest('.line-item-row');
+  if (lineItem.querySelector('.list-price-input')) {
+    applyLineDiscount(changedElement);
+    return;
+  }
   const quantity = parseFloat(lineItem.querySelector('.quantity-input').value) || 0;
   const unitPrice = parseFloat(lineItem.querySelector('.unit-price-input').value) || 0;
   const totalInput = lineItem.querySelector('.line-total');
@@ -471,6 +560,20 @@ function updateInvoiceTotal() {
     subtotal += value;
   });
 
+  // Total ₹ given away by per-product discounts (shown in the summary; already inside the line totals)
+  let lineDiscount = 0;
+  document.querySelectorAll('#line-items-container .line-item-row:not([style*="display: none"])').forEach(row => {
+    const list = parseFloat(row.querySelector('.list-price-input')?.value) || 0;
+    const net = parseFloat(row.querySelector('.unit-price-input')?.value) || 0;
+    const qty = parseFloat(row.querySelector('.quantity-input')?.value) || 0;
+    if (list > net) lineDiscount += (list - net) * qty;
+  });
+  const discountRow = document.getElementById('line-discount-summary');
+  if (discountRow) {
+    discountRow.style.setProperty('display', lineDiscount > 0.004 ? 'flex' : 'none', 'important');
+    document.getElementById('line-discount-display').textContent = `−₹${lineDiscount.toFixed(2)}`;
+  }
+
   // Round subtotal to nearest rupee
   subtotal = Math.round(subtotal);
 
@@ -480,7 +583,8 @@ function updateInvoiceTotal() {
   const totalField = document.getElementById('total_amount_field');
 
   if (subtotalDisplay) {
-    subtotalDisplay.textContent = `₹${subtotal.toLocaleString('en-IN')}`;
+    const gross = Math.round(subtotal + lineDiscount);
+    subtotalDisplay.textContent = `₹${gross.toLocaleString('en-IN')}`;
   }
 
   if (totalDisplay) {
@@ -506,7 +610,10 @@ function formatInr(value) {
 function productOptionData(option) {
   const el = option.element;
   return {
-    name: el?.dataset.description || option.text,
+    name: el?.dataset.productName || el?.dataset.description || option.text,
+    variant: el?.dataset.variantLabel || '',
+    variantCount: parseInt(el?.dataset.variantCount || '0', 10),
+    stock: el?.dataset.stock,
     sku: el?.dataset.sku || '',
     category: el?.dataset.category || '',
     unit: el?.dataset.unit || '',
@@ -518,6 +625,18 @@ function renderProductResult(option) {
   if (!option.id) return option.text;
   if (option.loading) return option.text;
   const d = productOptionData(option);
+  if (d.variant) {
+    // A size of the product listed just above it
+    return $(`
+      <div class="ps-result ps-variant">
+        <div class="ps-branch"><i class="bi bi-arrow-return-right"></i></div>
+        <div class="ps-main">
+          <div class="ps-name"><span class="ps-size">${escapeHtml(d.variant)}</span> <span class="ps-variant-of">${escapeHtml(d.name)}</span></div>
+          ${d.stock !== undefined ? `<div class="ps-meta"><span class="ps-sku">${escapeHtml(d.stock)} in stock</span></div>` : ''}
+        </div>
+        <div class="ps-price">${formatInr(d.price)}</div>
+      </div>`);
+  }
   return $(`
     <div class="ps-result">
       <div class="ps-avatar">${escapeHtml(d.name.trim().charAt(0).toUpperCase())}</div>
@@ -526,6 +645,7 @@ function renderProductResult(option) {
         <div class="ps-meta">
           ${d.category ? `<span class="ps-cat">${escapeHtml(d.category)}</span>` : ''}
           ${d.sku ? `<span class="ps-sku">${escapeHtml(d.sku)}</span>` : ''}
+          ${d.variantCount > 0 ? `<span class="ps-sizes">${d.variantCount} size${d.variantCount > 1 ? 's' : ''}</span>` : ''}
         </div>
       </div>
       <div class="ps-price">${formatInr(d.price)}${d.unit ? `<small>/${escapeHtml(d.unit)}</small>` : ''}</div>
@@ -535,7 +655,9 @@ function renderProductResult(option) {
 function renderProductSelection(option) {
   if (!option.id) return option.text;
   const d = productOptionData(option);
-  return $(`<span class="ps-selected"><span class="ps-selected-name">${escapeHtml(d.name)}</span><span class="ps-selected-price">${formatInr(d.price)}${d.unit ? '/' + escapeHtml(d.unit) : ''}</span></span>`);
+  const size = d.variant ? `<span class="ps-size">${escapeHtml(d.variant)}</span>` : '';
+  const per = d.variant ? '' : (d.unit ? '/' + escapeHtml(d.unit) : '');
+  return $(`<span class="ps-selected"><span class="ps-selected-name">${escapeHtml(d.name)}</span>${size}<span class="ps-selected-price">${formatInr(d.price)}${per}</span></span>`);
 }
 
 // Match on name, SKU or category; every typed word must match somewhere.
@@ -544,7 +666,7 @@ function matchProduct(params, option) {
   if (!term) return option;
   if (!option.element) return null;
   const d = productOptionData(option);
-  const haystack = `${d.name} ${d.sku} ${d.category}`.toLowerCase();
+  const haystack = `${d.name} ${d.variant} ${d.sku} ${d.category}`.toLowerCase();
   return term.split(/\s+/).every(word => haystack.includes(word)) ? option : null;
 }
 
@@ -593,15 +715,34 @@ document.addEventListener('DOMContentLoaded', function() {
   document.querySelectorAll('#line-items-container .product-select').forEach(initProductPicker);
 
   // Add change listeners to existing items
-  document.querySelectorAll('.quantity-input, .unit-price-input').forEach(input => {
-    input.addEventListener('change', function() {
-      calculateLineTotal(this);
-    });
+  // Sync each existing row's discount UI (disables the value box when "None").
+  // Rows without a discount keep their stored price untouched.
+  document.querySelectorAll('#line-items-container .line-item-row').forEach(row => {
+    const type = row.querySelector('.discount-type-input');
+    const value = row.querySelector('.discount-value-input');
+    if (value) value.disabled = !(type && type.value);
+    if (type && type.value) applyLineDiscount(type);
   });
 });
 </script>
 
 <style>
+/* ---------- Per-product discount ---------- */
+.line-discount-group .discount-type-input { flex: 0 0 4.6rem; width: 4.6rem; padding-left: .5rem; padding-right: 1.4rem; background-position: right .35rem center; font-weight: 600; }
+.line-discount-group .discount-value-input { min-width: 0; }
+.line-discount-group .discount-value-input:disabled { background: #f8fafc; }
+.line-discount-col { position: relative; }
+/* Sits under the inputs (absolute) so it never pushes the Discount label out of line with the others */
+.line-net-hint { position: absolute; top: 100%; left: calc(var(--bs-gutter-x) * .5); margin-top: 3px; font-size: .72rem; color: #94a3b8; white-space: nowrap; z-index: 1; }
+.line-item-row > .row.mt-2 { margin-top: 1.5rem !important; }
+.line-item-row.has-line-discount .line-net-hint { color: #059669; font-weight: 600; }
+.line-item-row.has-line-discount .discount-type-input,
+.line-item-row.has-line-discount .discount-value-input { border-color: #34d399; background-color: #ecfdf5; }
+.line-item-row.has-line-discount .line-total { color: #047857; font-weight: 700; }
+.line-item-row input[type="number"]::-webkit-outer-spin-button,
+.line-item-row input[type="number"]::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+.line-item-row input[type="number"] { -moz-appearance: textfield; appearance: textfield; }
+
 /* ---------- Product picker (Select2) ---------- */
 .line-item-row .select2-container--bootstrap-5 .select2-selection.ps-selection { min-height: 42px; border-radius: 10px; border-color: #dbe2ea; display: flex; align-items: center; }
 .line-item-row .select2-container--bootstrap-5.select2-container--focus .select2-selection.ps-selection,
@@ -629,6 +770,12 @@ document.addEventListener('DOMContentLoaded', function() {
 .ps-sku { color: #94a3b8; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .ps-price { flex-shrink: 0; font-weight: 700; color: #4338ca; font-size: .88rem; text-align: right; }
 .ps-price small { color: #94a3b8; font-weight: 500; margin-left: 1px; }
+.ps-sizes { color: #7c3aed; background: #f5f3ff; padding: 1px 6px; border-radius: 5px; font-weight: 600; }
+.ps-result.ps-variant { padding: 5px 10px 5px 20px; }
+.ps-branch { width: 24px; flex-shrink: 0; color: #c4b5fd; text-align: center; }
+.ps-size { display: inline-block; font-size: .75rem; font-weight: 700; color: #6d28d9; background: #ede9fe; padding: 1px 8px; border-radius: 999px; margin-right: 4px; }
+.ps-variant-of { color: #64748b; font-weight: 500; font-size: .8rem; }
+.ps-variant .ps-price { font-size: .82rem; }
 
 .line-item-row {
   position: relative;
