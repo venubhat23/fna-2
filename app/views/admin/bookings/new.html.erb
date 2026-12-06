@@ -67,8 +67,13 @@
               ]
               accent, accent_dark = accent_palette[product.id.to_i % accent_palette.size]
 
-              on_discount = product.respond_to?(:discount_price) && product.discount_price.present? && product.discount_price != product.price
-              selling_price = on_discount ? product.discount_price : product.price
+              # The cart is charged the regular price. The product's own discount (per unit) is
+              # carried separately and only applied when "Apply default product discount" is on.
+              regular_price = product.price.to_f
+              unit_discount = product.discounted? ? (regular_price - product.final_price_after_discount.to_f).round(2) : 0
+              unit_discount = 0 if unit_discount.negative? || unit_discount >= regular_price
+              on_discount = unit_discount > 0
+              selling_price = regular_price
               # Prices include GST - split out the base for display and the cart.
               if product.gst_enabled && product.gst_percentage.present? && product.gst_percentage > 0
                 gst_rate = product.gst_percentage
@@ -104,8 +109,8 @@
                     <span class="pcard-stock is-ok"><i class="bi bi-check-circle"></i> <%= current_stock.to_i %> in stock</span>
                   <% end %>
 
-                  <% if on_discount && product.price.to_f > 0 %>
-                    <span class="pcard-discount"><%= ((product.price - product.discount_price) * 100 / product.price).round %>% OFF</span>
+                  <% if on_discount %>
+                    <span class="pcard-discount"><%= (unit_discount * 100 / regular_price).round %>% OFF</span>
                   <% end %>
 
                   <%= link_to edit_admin_product_path(product), class: "pcard-edit", title: "Edit product", target: "_blank" do %>
@@ -125,7 +130,7 @@
                   <div class="pcard-price">
                     <span class="pcard-amount">₹<%= inr.call(final_price) %></span>
                     <% if on_discount %>
-                      <span class="pcard-mrp">₹<%= inr.call(product.price) %></span>
+                      <span class="pcard-save" title="Applied when 'Apply default product discount' is on at checkout">₹<%= inr.call(unit_discount) %> off</span>
                     <% end %>
                   </div>
                   <% if gst_rate.to_f > 0 %>
@@ -147,15 +152,22 @@
                         <% if product.has_multiple_quantities? %>
                           <select class="form-select form-select-sm variant-select" id="variant-select-<%= product.id %>" data-product-id="<%= product.id %>" aria-label="Quantity option">
                             <% product.sorted_variants.each do |v| %>
+                              <%
+                                v_regular = v.selling_price.to_f
+                                v_discount = [(v_regular - v.effective_price.to_f).round(2), 0].max
+                                v_gst = v.effective_gst_percentage.to_f
+                                v_base = v_gst > 0 ? v_regular / (1 + v_gst / 100.0) : v_regular
+                              %>
                               <option value="<%= v.id %>"
-                                      data-price="<%= v.price_with_gst %>"
-                                      data-base-price="<%= v.base_price %>"
+                                      data-price="<%= v_regular %>"
+                                      data-base-price="<%= v_base %>"
+                                      data-discount="<%= v_discount %>"
                                       data-gst-rate="<%= v.effective_gst_percentage %>"
                                       data-stock="<%= v.available_stock %>"
                                       data-label="<%= v.label %>"
                                       <%= 'selected' if v.is_default? %>
                                       <%= 'disabled' unless v.in_stock? %>>
-                                <%= v.label %> - ₹<%= inr.call(v.price_with_gst) %> (<%= v.available_stock.to_i %> left)
+                                <%= v.label %> - ₹<%= inr.call(v_regular) %><%= v_discount > 0 ? " (₹#{inr.call(v_discount)} off)" : '' %> - <%= v.available_stock.to_i %> left
                               </option>
                             <% end %>
                           </select>
@@ -181,7 +193,7 @@
                         </button>
                       <% else %>
                         <button type="button" class="pcard-cart"
-                                onclick="addToCart(<%= product.id %>, '<%= j(product.name) %>', <%= final_price %>, <%= current_stock %>, <%= base_price %>, <%= gst_rate %>)"
+                                onclick="addToCart(<%= product.id %>, '<%= j(product.name) %>', <%= final_price %>, <%= current_stock %>, <%= base_price %>, <%= gst_rate %>, null, null, <%= unit_discount %>)"
                                 data-base-price="<%= base_price %>"
                                 data-gst-rate="<%= gst_rate %>"
                                 data-final-price="<%= final_price %>">
@@ -515,6 +527,13 @@
               <span>GST</span>
               <span>₹<span id="checkoutTax">0</span></span>
             </div>
+            <div class="product-discount-toggle mb-2">
+              <div class="form-check form-switch mb-0">
+                <input class="form-check-input" type="checkbox" role="switch" id="applyProductDiscount" onchange="toggleProductDiscount()">
+                <label class="form-check-label fw-semibold" for="applyProductDiscount">Apply default product discount</label>
+              </div>
+              <small class="text-muted d-block" id="productDiscountHint">Off - items are charged at their regular price</small>
+            </div>
             <div class="d-flex justify-content-between mb-2">
               <span>Discount</span>
               <span>
@@ -619,12 +638,13 @@ document.addEventListener('click', function(e) {
   const basePrice = parseFloat(opt.dataset.basePrice);
   const gstRate = parseFloat(opt.dataset.gstRate) || 0;
   const stock = parseFloat(opt.dataset.stock) || 0;
+  const unitDiscount = parseFloat(opt.dataset.discount) || 0;
 
-  addToCart(productId, productName, price, stock, basePrice, gstRate, variantId, variantLabel);
+  addToCart(productId, productName, price, stock, basePrice, gstRate, variantId, variantLabel, unitDiscount);
 });
 
 // Add item to cart
-function addToCart(productId, productName, finalPrice, stock, basePrice, gstRate, variantId, variantLabel) {
+function addToCart(productId, productName, finalPrice, stock, basePrice, gstRate, variantId, variantLabel, unitDiscount) {
   variantId = variantId || null;
   const cartKey = variantId ? `${productId}_${variantId}` : `${productId}`;
   const quantity = parseFloat(document.getElementById(`qty-${productId}`).value) || 1;
@@ -649,6 +669,7 @@ function addToCart(productId, productName, finalPrice, stock, basePrice, gstRate
       price: finalPrice,  // Final price including GST
       basePrice: basePrice || finalPrice,  // Base price without GST
       gstRate: gstRate || 0,  // GST percentage
+      unitDiscount: unitDiscount || 0,  // product's own discount per unit (GST-inclusive)
       quantity: quantity,
       stock: stock
     };
@@ -1038,7 +1059,41 @@ function ensureCartItemsInForm() {
 }
 
 // Update checkout totals
+// Sum of each cart item's own product discount x quantity.
+function productDiscountTotal() {
+  let total = 0;
+  for (const item of Object.values(cart)) {
+    total += (parseFloat(item.unitDiscount) || 0) * (parseFloat(item.quantity) || 0);
+  }
+  return Math.round(total * 100) / 100;
+}
+
+function toggleProductDiscount() {
+  const on = document.getElementById('applyProductDiscount')?.checked;
+  const input = document.getElementById('checkoutDiscount');
+  if (input) {
+    input.readOnly = !!on;
+    if (!on) input.value = 0;
+  }
+  updateCheckoutTotals();
+}
+
 function updateCheckoutTotals() {
+  // "Apply default product discount" on: the discount is the products' own discounts.
+  const productDiscountToggle = document.getElementById('applyProductDiscount');
+  const autoDiscount = productDiscountTotal();
+  const hint = document.getElementById('productDiscountHint');
+  if (productDiscountToggle?.checked) {
+    document.getElementById('checkoutDiscount').value = autoDiscount.toFixed(2);
+    if (hint) hint.textContent = autoDiscount > 0
+      ? `On - ₹${autoDiscount.toFixed(2)} from product discounts applied`
+      : 'On - no product in the cart has a discount';
+  } else if (hint) {
+    hint.textContent = autoDiscount > 0
+      ? `Off - ₹${autoDiscount.toFixed(2)} product discount available`
+      : 'Off - items are charged at their regular price';
+  }
+
   let subtotal = 0;
   let totalGST = 0;
 
@@ -1894,6 +1949,10 @@ function showBookingDateAlert(message, type, icon) {
 .pcard-price { display: flex; align-items: baseline; gap: 8px; }
 .pcard-amount { font-size: 1.3rem; font-weight: 700; color: var(--accent-dark); letter-spacing: -.01em; }
 .pcard-mrp { font-size: .8rem; color: #94a3b8; text-decoration: line-through; }
+.pcard-save { font-size: .7rem; font-weight: 700; color: #15803d; background: #dcfce7; padding: 2px 7px; border-radius: 6px; white-space: nowrap; }
+.product-discount-toggle { background: #f0fdf4; border: 1px dashed #86efac; border-radius: 10px; padding: 8px 12px; }
+.product-discount-toggle .form-check-input:checked { background-color: #16a34a; border-color: #16a34a; }
+#checkoutDiscount[readonly] { background: #f0fdf4; cursor: not-allowed; }
 .pcard-tax { display: flex; align-items: center; gap: 6px; margin-top: 6px; height: 24px; font-size: .72rem; min-width: 0; }
 .pcard-tax-tag { font-weight: 700; padding: 2px 7px; border-radius: 6px; white-space: nowrap; }
 .pcard-tax-text { color: #64748b; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

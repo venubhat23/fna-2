@@ -1,5 +1,5 @@
 <%# Loaded once for every line item's dropdown and the new-line template (was one query per row). %>
-<% invoice_product_options = Product.active.order(:name).to_a %>
+<% invoice_product_options = Product.active.includes(:category).order(:name).to_a %>
 <div class="d-flex justify-content-between align-items-center mb-4">
   <div>
     <h2 class="mb-1">Edit Invoice</h2>
@@ -93,6 +93,9 @@
                         <option value="<%= product.id %>"
                                 data-price="<%= product.selling_price %>"
                                 data-description="<%= product.name %>"
+                                data-sku="<%= product.sku %>"
+                                data-category="<%= product.category&.name %>"
+                                data-unit="<%= product.unit_type %>"
                                 <%= 'selected' if item.product_id == product.id %>>
                           <%= product.name %> - ₹<%= product.selling_price %>/<%= product.unit_type %>
                         </option>
@@ -169,7 +172,10 @@
                       <% invoice_product_options.each do |product| %>
                         <option value="<%= product.id %>"
                                 data-price="<%= product.selling_price %>"
-                                data-description="<%= product.name %>">
+                                data-description="<%= product.name %>"
+                                data-sku="<%= product.sku %>"
+                                data-category="<%= product.category&.name %>"
+                                data-unit="<%= product.unit_type %>">
                           <%= product.name %> - ₹<%= product.selling_price %>/<%= product.unit_type %>
                         </option>
                       <% end %>
@@ -356,6 +362,12 @@ function addNewLineItem() {
 
   lineItemIndex++;
 
+  const newSelect = newItem.querySelector('.product-select');
+  initProductPicker(newSelect);
+  if (newSelect && typeof $ !== 'undefined' && $.fn.select2) {
+    setTimeout(() => $(newSelect).select2('open'), 250);
+  }
+
   // Scroll to new item
   newItem.scrollIntoView({ behavior: 'smooth', block: 'center' });
 }
@@ -480,6 +492,92 @@ function updateInvoiceTotal() {
   }
 }
 
+// ---------- Searchable product picker (Select2) ----------
+// Falls back to the plain <select> when jQuery/Select2 isn't loaded (mobile UI renders without layout).
+function escapeHtml(text) {
+  return String(text ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+function formatInr(value) {
+  const n = parseFloat(value) || 0;
+  return '₹' + n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+function productOptionData(option) {
+  const el = option.element;
+  return {
+    name: el?.dataset.description || option.text,
+    sku: el?.dataset.sku || '',
+    category: el?.dataset.category || '',
+    unit: el?.dataset.unit || '',
+    price: el?.dataset.price
+  };
+}
+
+function renderProductResult(option) {
+  if (!option.id) return option.text;
+  if (option.loading) return option.text;
+  const d = productOptionData(option);
+  return $(`
+    <div class="ps-result">
+      <div class="ps-avatar">${escapeHtml(d.name.trim().charAt(0).toUpperCase())}</div>
+      <div class="ps-main">
+        <div class="ps-name">${escapeHtml(d.name)}</div>
+        <div class="ps-meta">
+          ${d.category ? `<span class="ps-cat">${escapeHtml(d.category)}</span>` : ''}
+          ${d.sku ? `<span class="ps-sku">${escapeHtml(d.sku)}</span>` : ''}
+        </div>
+      </div>
+      <div class="ps-price">${formatInr(d.price)}${d.unit ? `<small>/${escapeHtml(d.unit)}</small>` : ''}</div>
+    </div>`);
+}
+
+function renderProductSelection(option) {
+  if (!option.id) return option.text;
+  const d = productOptionData(option);
+  return $(`<span class="ps-selected"><span class="ps-selected-name">${escapeHtml(d.name)}</span><span class="ps-selected-price">${formatInr(d.price)}${d.unit ? '/' + escapeHtml(d.unit) : ''}</span></span>`);
+}
+
+// Match on name, SKU or category; every typed word must match somewhere.
+function matchProduct(params, option) {
+  const term = (params.term || '').trim().toLowerCase();
+  if (!term) return option;
+  if (!option.element) return null;
+  const d = productOptionData(option);
+  const haystack = `${d.name} ${d.sku} ${d.category}`.toLowerCase();
+  return term.split(/\s+/).every(word => haystack.includes(word)) ? option : null;
+}
+
+function initProductPicker(select) {
+  if (typeof $ === 'undefined' || !$.fn.select2) return;
+  if (!select || select.closest('#line-item-template')) return;
+  const $select = $(select);
+  if ($select.hasClass('select2-hidden-accessible')) return;
+
+  $select.select2({
+    theme: 'bootstrap-5',
+    width: '100%',
+    placeholder: 'Search product by name, SKU or category...',
+    allowClear: true,
+    dropdownCssClass: 'ps-dropdown',
+    selectionCssClass: 'ps-selection',
+    templateResult: renderProductResult,
+    templateSelection: renderProductSelection,
+    matcher: matchProduct,
+    language: { noResults: () => 'No matching product' }
+  });
+  // Select2 changes the value via jQuery; run the price/description update explicitly.
+  $select.on('select2:select select2:clear', () => updateProductPrice(select));
+}
+
+// Put the cursor straight into the search box when a picker opens.
+document.addEventListener('DOMContentLoaded', function() {
+  if (typeof $ === 'undefined') return;
+  $(document).on('select2:open', '.product-select', function() {
+    setTimeout(() => document.querySelector('.select2-container--open .select2-search__field')?.focus(), 0);
+  });
+});
+
 // Initialize totals on page load
 document.addEventListener('DOMContentLoaded', function() {
   // Set current product selections
@@ -492,6 +590,8 @@ document.addEventListener('DOMContentLoaded', function() {
 
   updateInvoiceTotal();
 
+  document.querySelectorAll('#line-items-container .product-select').forEach(initProductPicker);
+
   // Add change listeners to existing items
   document.querySelectorAll('.quantity-input, .unit-price-input').forEach(input => {
     input.addEventListener('change', function() {
@@ -502,6 +602,34 @@ document.addEventListener('DOMContentLoaded', function() {
 </script>
 
 <style>
+/* ---------- Product picker (Select2) ---------- */
+.line-item-row .select2-container--bootstrap-5 .select2-selection.ps-selection { min-height: 42px; border-radius: 10px; border-color: #dbe2ea; display: flex; align-items: center; }
+.line-item-row .select2-container--bootstrap-5.select2-container--focus .select2-selection.ps-selection,
+.line-item-row .select2-container--bootstrap-5.select2-container--open .select2-selection.ps-selection { border-color: #6366f1; box-shadow: 0 0 0 3px rgba(99, 102, 241, .15); }
+.ps-selected { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.ps-selected-name { font-weight: 600; color: #0f172a; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ps-selected-price { flex-shrink: 0; font-size: .75rem; font-weight: 700; color: #4338ca; background: #eef2ff; padding: 2px 8px; border-radius: 999px; }
+
+.ps-dropdown { border: 0 !important; border-radius: 12px !important; overflow: hidden; box-shadow: 0 14px 40px rgba(15, 23, 42, .18) !important; }
+.ps-dropdown .select2-search--dropdown { padding: 10px; background: #f8fafc; border-bottom: 1px solid #eef2f7; }
+.ps-dropdown .select2-search__field { border-radius: 8px !important; padding: 8px 12px 8px 34px !important; border-color: #dbe2ea !important;
+  background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' fill='%2394a3b8' viewBox='0 0 16 16'%3E%3Cpath d='M11.742 10.344a6.5 6.5 0 1 0-1.397 1.398h-.001l3.85 3.85a1 1 0 0 0 1.415-1.414l-3.85-3.85zm-5.242.656a5 5 0 1 1 0-10 5 5 0 0 1 0 10'/%3E%3C/svg%3E") no-repeat 12px center; }
+.ps-dropdown .select2-results__options { max-height: 340px !important; padding: 6px; }
+.ps-dropdown .select2-results__option { padding: 0 !important; border-radius: 10px; margin-bottom: 2px; }
+.ps-dropdown .select2-results__option--highlighted { background: #eef2ff !important; color: inherit !important; }
+.ps-dropdown .select2-results__option--selected { background: #f5f3ff !important; }
+.ps-dropdown .select2-results__message { padding: 14px !important; color: #94a3b8; text-align: center; }
+.ps-result { display: flex; align-items: center; gap: 10px; padding: 8px 10px; }
+.ps-avatar { width: 34px; height: 34px; flex-shrink: 0; border-radius: 9px; display: flex; align-items: center; justify-content: center;
+  font-weight: 700; color: #fff; background: linear-gradient(135deg, #6366f1, #8b5cf6); }
+.ps-main { flex: 1; min-width: 0; }
+.ps-name { font-weight: 600; color: #0f172a; font-size: .9rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ps-meta { display: flex; gap: 6px; margin-top: 2px; font-size: .7rem; }
+.ps-cat { color: #0e7490; background: #ecfeff; padding: 1px 6px; border-radius: 5px; font-weight: 600; }
+.ps-sku { color: #94a3b8; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.ps-price { flex-shrink: 0; font-weight: 700; color: #4338ca; font-size: .88rem; text-align: right; }
+.ps-price small { color: #94a3b8; font-weight: 500; margin-left: 1px; }
+
 .line-item-row {
   position: relative;
   padding: 1rem;
