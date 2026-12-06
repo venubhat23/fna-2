@@ -1,0 +1,46 @@
+<%# Export dropdown (CSV / Print / PDF). Pass path_helper: e.g. :export_admin_products_path.
+    Keeps the page's current filters, drops pagination so the whole filtered list is exported. %>
+<% export_params = request.query_parameters.except('page', 'per_page', 'format') %>
+<% export_path = ->(fmt) { send(path_helper, export_params.merge(fmt ? { format: fmt } : {})) } %>
+<div class="dropdown d-inline-block admin-export">
+  <button class="btn btn-export dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false">
+    <i class="bi bi-box-arrow-up-right me-1"></i> Export
+  </button>
+  <ul class="dropdown-menu dropdown-menu-end shadow border-0 p-2">
+    <li class="px-2 pb-1"><small class="text-muted text-uppercase fw-semibold" style="font-size:.68rem;letter-spacing:.06em;">Current filters &middot; all pages</small></li>
+    <li>
+      <a class="dropdown-item rounded d-flex align-items-center gap-2 py-2" href="<%= export_path.call(:csv) %>">
+        <span class="export-icon bg-success-subtle text-success"><i class="bi bi-filetype-csv"></i></span>
+        <span><span class="fw-semibold d-block">Download CSV</span><small class="text-muted">Open in Excel / Sheets</small></span>
+      </a>
+    </li>
+    <li>
+      <a class="dropdown-item rounded d-flex align-items-center gap-2 py-2" href="<%= export_path.call(:pdf) %>">
+        <span class="export-icon bg-danger-subtle text-danger"><i class="bi bi-file-earmark-pdf"></i></span>
+        <span><span class="fw-semibold d-block">Download PDF</span><small class="text-muted">Formatted report</small></span>
+      </a>
+    </li>
+    <li>
+      <a class="dropdown-item rounded d-flex align-items-center gap-2 py-2" href="<%= export_path.call(nil) %>" target="_blank" rel="noopener">
+        <span class="export-icon bg-primary-subtle text-primary"><i class="bi bi-printer"></i></span>
+        <span><span class="fw-semibold d-block">Print</span><small class="text-muted">Print-ready view</small></span>
+      </a>
+    </li>
+  </ul>
+</div>
+<% unless content_for?(:admin_export_styles) %>
+  <% content_for :admin_export_styles, 'loaded' %>
+  <style>
+    .admin-export .btn-export {
+      background: linear-gradient(135deg, #6366f1, #8b5cf6); color: #fff; border: 0;
+      box-shadow: 0 2px 8px rgba(99, 102, 241, .35); font-weight: 500;
+    }
+    .admin-export .btn-export:hover, .admin-export .btn-export.show { color: #fff; filter: brightness(1.08); box-shadow: 0 4px 14px rgba(99, 102, 241, .45); }
+    .admin-export .dropdown-menu { min-width: 240px; border-radius: 12px; }
+    .admin-export .export-icon {
+      width: 34px; height: 34px; border-radius: 9px; display: inline-flex;
+      align-items: center; justify-content: center; font-size: 1.1rem; flex-shrink: 0;
+    }
+    .admin-export .dropdown-item:active { background: #eef2ff; color: inherit; }
+  </style>
+<% end %>

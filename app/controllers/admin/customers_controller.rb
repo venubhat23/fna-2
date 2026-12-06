@@ -3,6 +3,7 @@ require 'set'
 class Admin::CustomersController < Admin::ApplicationController
   include LocationData
   include ConfigurablePagination
+  include Admin::TableExport
   before_action :set_customer, only: [:show, :edit, :update, :destroy, :toggle_status, :policy_chart, :trace_commission, :product_selection, :generate_password]
   skip_before_action :ensure_admin, only: [:search_sub_agents]
   skip_before_action :authenticate_user!, only: [:search_sub_agents]
@@ -805,33 +806,59 @@ class Admin::CustomersController < Admin::ApplicationController
   end
 
   # GET /admin/customers/export
+  # GET /admin/customers/export(.csv|.pdf) - every customer matching the index filters
   def export
-    @customers = Customer.all
+    customers = Customer.all
 
-    # Apply same filters as index
-    if params[:search].present?
-      @customers = @customers.search_customers(params[:search])
+    search_term = params[:search].to_s.strip
+    if search_term.length >= 4
+      customers = customers.search_customers(search_term)
+    elsif search_term.present?
+      customers = customers.none # index shows nothing for 1-3 characters too
     end
 
-    # customer_type filtering removed - column doesn't exist in customers table
+    customers = customers.where(id: params[:customer_id]) if params[:customer_id].present?
 
     case params[:status]
-    when 'active'
-      @customers = @customers.active
-    when 'inactive'
-      @customers = @customers.inactive
+    when 'active' then customers = customers.active
+    when 'inactive' then customers = customers.inactive
     end
 
-    @customers = @customers.order(:created_at)
-
-    respond_to do |format|
-      format.csv do
-        send_data generate_customers_csv(@customers), filename: "customers_#{Date.current}.csv"
-      end
-      # format.xlsx do
-      #   send_data generate_customers_xlsx(@customers), filename: "customers_#{Date.current}.xlsx"
-      # end
+    if params[:delivery_person_id].present?
+      delivery_person = DeliveryPerson.find_by(id: params[:delivery_person_id])
+      customers = customers.where("customers.id IN (#{customer_ids_for_delivery_person_sql(params[:delivery_person_id].to_i)})")
     end
+
+    customers = customers
+      .select('customers.*')
+      .select("EXISTS (SELECT 1 FROM milk_subscriptions ms WHERE ms.customer_id = customers.id AND ms.status = 'active' AND ms.is_active = TRUE) AS subscribed")
+      .reorder(created_at: :desc)
+
+    rows = customers.map do |customer|
+      [
+        customer.row_number || customer.id,
+        customer.full_name,
+        customer.mobile,
+        customer.whatsapp_number,
+        customer.email,
+        customer.address.to_s.squish.presence,
+        customer.pincode,
+        customer.read_attribute(:subscribed) ? 'Yes' : 'No',
+        customer.status ? 'Active' : 'Inactive',
+        customer.created_at&.strftime('%d-%m-%Y')
+      ]
+    end
+
+    subtitle = export_filter_summary(search: 'Search', status: 'Status', customer_id: 'Customer ID')
+    subtitle = "#{subtitle} · Delivery person: #{delivery_person.display_name}" if delivery_person
+
+    render_table_export(
+      title: 'Customers',
+      filename: 'customers',
+      subtitle: subtitle,
+      headers: ['#', 'Name', 'Mobile', 'WhatsApp', 'Email', 'Address', 'Pincode', 'Subscribed', 'Status', 'Joined'],
+      rows: rows
+    )
   end
 
   # GET /admin/customers/:id/product_selection
@@ -960,6 +987,21 @@ class Admin::CustomersController < Admin::ApplicationController
 
   private
 
+  # Customers linked to a delivery person through subscriptions, subscription templates,
+  # delivery tasks or bookings - the same sources the index filter checks - as one SQL
+  # subquery (no id list round trip).
+  def customer_ids_for_delivery_person_sql(delivery_person_id)
+    tables = %w[milk_subscriptions subscription_templates milk_delivery_tasks bookings].select do |table|
+      ActiveRecord::Base.connection.schema_cache.data_source_exists?(table)
+    end
+    return 'SELECT NULL::bigint WHERE FALSE' if tables.empty?
+
+    union = tables.map do |table|
+      "SELECT customer_id FROM #{table} WHERE delivery_person_id = #{delivery_person_id.to_i}"
+    end.join(' UNION ')
+    "SELECT customer_id FROM (#{union}) dp_customers WHERE customer_id IS NOT NULL"
+  end
+
   # Default password for auto-created customer logins
   def generate_secure_password
     "atma@123"
@@ -1000,34 +1042,6 @@ class Admin::CustomersController < Admin::ApplicationController
       :nationality, :preferred_language, :notes, :address, :status,
       :personal_image, :house_image, profile_image: []
     )
-  end
-
-  def generate_customers_csv(customers)
-    require 'csv'
-
-    CSV.generate(headers: true) do |csv|
-      csv << %w[
-        ID FirstName MiddleName LastName Email Mobile
-        WhatsappNumber Longitude Latitude LocationAccuracy LocationObtainedAt CreatedAt
-      ]
-
-      customers.find_each do |customer|
-        csv << [
-          customer.id,
-          customer.first_name,
-          customer.middle_name,
-          customer.last_name,
-          customer.email,
-          customer.mobile,
-          customer.whatsapp_number,
-          customer.longitude,
-          customer.latitude,
-          customer.location_accuracy,
-          customer.location_obtained_at,
-          customer.created_at.strftime('%Y-%m-%d %H:%M:%S')
-        ]
-      end
-    end
   end
 
   def generate_customers_xlsx(customers)

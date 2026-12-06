@@ -1,4 +1,5 @@
 class Admin::SubscriptionsController < Admin::ApplicationController
+  include Admin::TableExport
   before_action :set_subscription, only: [:show, :edit, :update, :destroy, :toggle_status, :pause_subscription, :resume_subscription, :unassign_delivery_person, :assign_delivery_person, :delivery_schedule, :generate_tasks, :daily_tasks]
   before_action :check_sidebar_permission
 
@@ -53,6 +54,42 @@ class Admin::SubscriptionsController < Admin::ApplicationController
       format.html
       format.json { render json: @subscriptions }
     end
+  end
+
+  # GET /admin/subscriptions/export(.csv|.pdf) - every subscription matching the index filters
+  def export
+    subscriptions = filtered_subscriptions_scope
+                      .order(Arel.sql('customers.row_number ASC NULLS LAST'), created_at: :desc, id: :desc)
+                      .eager_load(:customer, :product, :delivery_person)
+
+    rows = subscriptions.map do |sub|
+      [
+        sub.id,
+        sub.customer&.display_name,
+        sub.customer&.mobile,
+        sub.product&.name,
+        "#{sub.quantity.to_f.to_s.sub(/\.0$/, '')} #{sub.unit}",
+        sub.delivery_pattern.to_s.humanize,
+        sub.delivery_time.to_s.humanize,
+        sub.start_date&.strftime('%d-%m-%Y'),
+        sub.end_date&.strftime('%d-%m-%Y'),
+        sub.delivery_person&.display_name || 'Unassigned',
+        sub.total_amount.present? ? format('%.2f', sub.total_amount) : nil,
+        sub.status.to_s.humanize
+      ]
+    end
+
+    month_label = params[:month].present? ? Date::MONTHNAMES[params[:month].to_i] : nil
+    render_table_export(
+      title: 'Subscriptions',
+      filename: 'subscriptions',
+      subtitle: export_filter_summary(status: 'Status', start_date: 'From', end_date: 'To',
+                                      customer_id: 'Customer ID', delivery_person_id: 'Delivery Person ID')
+                  .then { |s| month_label ? "#{s} · Month: #{month_label}" : s },
+      headers: ['ID', 'Customer', 'Mobile', 'Product', 'Qty', 'Pattern', 'Time', 'Start', 'End',
+                'Delivery Person', 'Amount (₹)', 'Status'],
+      rows: rows
+    )
   end
 
   def show
@@ -1032,6 +1069,7 @@ class Admin::SubscriptionsController < Admin::ApplicationController
       respond_to do |format|
         format.html { redirect_to admin_dashboard_path, alert: 'You do not have permission to access this page.' }
         format.json { render json: { error: 'Permission denied' }, status: :forbidden }
+        format.any { head :forbidden } # csv/pdf export
       end
     end
   end

@@ -1,5 +1,6 @@
 class Admin::ProductsController < Admin::ApplicationController
   include LocationHelper
+  include Admin::TableExport
 
   # See lib/local_ttl_cache.rb - Rails.cache is Solid Cache here (same remote Postgres
   # as the primary DB), so a Rails.cache "hit" still pays a network round trip. This
@@ -41,6 +42,46 @@ class Admin::ProductsController < Admin::ApplicationController
     @products = @products.recent.page(params[:page]).per(20)
     @selected_product = @products.first if params[:product_id].present?
     load_categories
+  end
+
+  # GET /admin/products/export(.csv|.pdf) - every product matching the index filters
+  def export
+    products = Product.includes(:category, :product_variants)
+    products = products.search(params[:search]) if params[:search].present?
+    products = products.where(id: params[:product_id]) if params[:product_id].present?
+    products = products.by_category(params[:category_id]) if params[:category_id].present?
+    products = products.where(status: params[:status]) if params[:status].present?
+    case params[:stock_status]
+    when 'in_stock' then products = products.in_stock
+    when 'out_of_stock' then products = products.out_of_stock
+    end
+
+    money = ->(v) { v.present? ? format('%.2f', v) : nil }
+    rows = products.recent.map do |product|
+      [
+        product.id,
+        product.name,
+        product.sku,
+        product.category&.name,
+        money.call(product.original_price || product.price),
+        money.call(product.selling_price),
+        money.call(product.buying_price),
+        product.gst_enabled ? "#{product.gst_percentage.to_f.to_s.sub(/\.0$/, '')}%" : 'No',
+        product.stock.to_i,
+        product.product_variants.size,
+        product.status.to_s.humanize
+      ]
+    end
+
+    category_name = params[:category_id].present? ? Category.find_by(id: params[:category_id])&.name : nil
+    render_table_export(
+      title: 'Products',
+      filename: 'products',
+      subtitle: export_filter_summary(search: 'Search', status: 'Status', stock_status: 'Stock')
+                  .then { |s| category_name ? "#{s} · Category: #{category_name}" : s },
+      headers: ['ID', 'Name', 'SKU', 'Category', 'MRP (₹)', 'Selling (₹)', 'Cost (₹)', 'GST', 'Stock', 'Variants', 'Status'],
+      rows: rows
+    )
   end
 
   # JSON for the Select2 search box on the index page. Searches every status, because the

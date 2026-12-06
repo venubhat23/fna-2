@@ -1,4 +1,5 @@
 class Admin::CustomerFormatsController < Admin::ApplicationController
+  include Admin::TableExport
   # See lib/local_ttl_cache.rb - Rails.cache is Solid Cache here (same remote Postgres
   # as the primary DB), so a Rails.cache "hit" still pays a network round trip. This
   # in-process cache turns the filter dropdown lookups below into hash reads.
@@ -38,6 +39,38 @@ class Admin::CustomerFormatsController < Admin::ApplicationController
       format.html
       format.json { render json: @customer_formats }
     end
+  end
+
+  # GET /admin/customer_formats/export(.csv|.pdf) - every format matching the index filters
+  def export
+    formats = CustomerFormat.includes(:customer, :product, :delivery_person)
+    formats = filter_by_status(formats)
+    formats = filter_by_customer(formats)
+    formats = filter_by_pattern(formats)
+    formats = formats.order(created_at: :desc)
+
+    rows = formats.map do |cf|
+      [
+        cf.id,
+        cf.customer&.display_name,
+        cf.customer&.mobile,
+        cf.product&.name,
+        cf.quantity.to_f.to_s.sub(/\.0$/, ''),
+        cf.pattern.to_s.humanize,
+        Array(cf.days).join(', '),
+        cf.delivery_person&.display_name || 'Unassigned',
+        cf.status.to_s.humanize,
+        cf.created_at&.strftime('%d-%m-%Y')
+      ]
+    end
+
+    render_table_export(
+      title: 'Customer Formats',
+      filename: 'customer_formats',
+      subtitle: export_filter_summary(status: 'Status', customer_id: 'Customer ID', pattern: 'Pattern'),
+      headers: ['ID', 'Customer', 'Mobile', 'Product', 'Qty', 'Pattern', 'Days', 'Delivery Person', 'Status', 'Created'],
+      rows: rows
+    )
   end
 
   def show

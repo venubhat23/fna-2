@@ -171,7 +171,10 @@ Rails.application.routes.draw do
     end
 
 
-    resources :customers do
+    # only: [] - the customer routes themselves are declared under "Customer management"
+    # below; declaring them here too made /admin/customers/export (and other collection
+    # routes) match #show with id "export".
+    resources :customers, only: [] do
       resources :documents, except: [:edit, :update]
     end
 
@@ -367,6 +370,7 @@ Rails.application.routes.draw do
         patch :toggle_status
       end
       collection do
+        get :export
         get :search_customers
         get :search_products
         get :search_delivery_people
@@ -396,6 +400,7 @@ Rails.application.routes.draw do
         get :daily_tasks
       end
       collection do
+        get :export
         get :active
         get :paused
         get :expired
@@ -724,6 +729,7 @@ Rails.application.routes.draw do
       end
       collection do
         get :search
+        get :export
         post :bulk_action
         get :categories_for_select
         get :products_chart

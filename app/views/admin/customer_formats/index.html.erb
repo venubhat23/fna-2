@@ -7,6 +7,8 @@
       <i class="bi bi-clipboard-data text-primary"></i>
       Customer Formats Management
     </h1>
+    <div class="d-flex gap-2 align-items-center">
+    <%= render 'admin/shared/export_buttons', path_helper: :export_admin_customer_formats_path %>
     <div class="btn-group">
       <%= link_to new_admin_customer_format_path, class: "btn btn-primary" do %>
         <i class="bi bi-plus-circle"></i> Create Format
@@ -14,6 +16,7 @@
       <%= link_to import_page_admin_customer_formats_path, class: "btn btn-success", target: "_blank" do %>
         <i class="bi bi-download"></i> Import from Master Subscription
       <% end %>
+    </div>
     </div>
   </div>
 

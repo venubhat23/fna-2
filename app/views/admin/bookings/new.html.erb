@@ -60,103 +60,92 @@
         <div class="row g-3" id="productGrid">
           <% @products.each do |product| %>
             <% current_stock = product.has_multiple_quantities? ? product.available_quantity : product.cached_total_batch_stock %>
-            <div class="col-md-4 col-lg-3 product-grid-item" data-product-id="<%= product.id %>" data-category="<%= product.category_id %>" data-stock="<%= current_stock %>">
-              <div class="card h-100 border-0 shadow-sm hover-lift">
-                <%# Product Image %>
-                <div class="position-relative">
+            <%
+              accent_palette = [
+                ['#4f46e5', '#7c3aed'], ['#0891b2', '#0e7490'], ['#059669', '#047857'], ['#d97706', '#b45309'],
+                ['#db2777', '#be185d'], ['#2563eb', '#1d4ed8'], ['#7c3aed', '#6d28d9'], ['#dc2626', '#b91c1c']
+              ]
+              accent, accent_dark = accent_palette[product.id.to_i % accent_palette.size]
+
+              on_discount = product.respond_to?(:discount_price) && product.discount_price.present? && product.discount_price != product.price
+              selling_price = on_discount ? product.discount_price : product.price
+              # Prices include GST - split out the base for display and the cart.
+              if product.gst_enabled && product.gst_percentage.present? && product.gst_percentage > 0
+                gst_rate = product.gst_percentage
+                base_price = selling_price / (1 + (gst_rate / 100.0))
+                gst_amount = selling_price - base_price
+              else
+                gst_rate = 0
+                base_price = selling_price
+                gst_amount = 0
+              end
+              final_price = selling_price
+              inr = ->(v) { number_with_precision(v.to_f, precision: 2, delimiter: ',') }
+              gst_label = gst_rate.to_f.to_s.sub(/\.0$/, '')
+            %>
+            <div class="col-sm-6 col-md-4 col-lg-3 product-grid-item" data-product-id="<%= product.id %>" data-category="<%= product.category_id %>" data-stock="<%= current_stock %>"
+                 data-search="<%= [product.name, product.category&.name, product.sku].compact.join(' ').downcase %>">
+              <div class="pcard h-100" style="--accent: <%= accent %>; --accent-dark: <%= accent_dark %>;">
+                <%# Image %>
+                <div class="pcard-media">
                   <% if product.images_attached? && product.images.any? %>
-                    <%= image_tag product.images.first, class: "card-img-top", style: "height: 200px; object-fit: cover;" %>
+                    <%= image_tag product.images.first, class: "pcard-img", alt: product.name %>
                   <% else %>
-                    <div class="card-img-top bg-light d-flex align-items-center justify-content-center" style="height: 200px;">
-                      <i class="bi bi-box-seam fs-1 text-muted"></i>
+                    <div class="pcard-placeholder">
+                      <span class="pcard-initial"><%= product.name.to_s.strip.first&.upcase || '?' %></span>
                     </div>
                   <% end %>
 
-                  <%# Enhanced Stock Badge %>
-                  <% if product.out_of_stock? %>
-                    <span class="position-absolute top-0 end-0 badge bg-danger m-2">
-                      <i class="bi bi-x-circle me-1"></i>Out of Stock
-                    </span>
+                  <% if current_stock.to_f <= 0 %>
+                    <span class="pcard-stock is-out"><i class="bi bi-x-circle"></i> Out of stock</span>
                   <% elsif product.low_stock? %>
-                    <span class="position-absolute top-0 end-0 badge bg-warning text-dark m-2">
-                      <i class="bi bi-exclamation-triangle me-1"></i>Low Stock (<%= current_stock.to_i %> left)
-                    </span>
+                    <span class="pcard-stock is-low"><i class="bi bi-exclamation-triangle"></i> Only <%= current_stock.to_i %> left</span>
                   <% else %>
-                    <span class="position-absolute top-0 end-0 badge bg-success m-2">
-                      <i class="bi bi-check-circle me-1"></i><%= current_stock.to_i %> in stock
-                    </span>
+                    <span class="pcard-stock is-ok"><i class="bi bi-check-circle"></i> <%= current_stock.to_i %> in stock</span>
                   <% end %>
 
-                  <%# Discount Badge %>
-                  <% if product.respond_to?(:discount_price) && product.discount_price.present? && product.discount_price != product.price %>
-                    <% discount_percent = ((product.price - product.discount_price) * 100 / product.price).round %>
-                    <span class="position-absolute top-0 start-0 badge bg-success m-2"><%= discount_percent %>% OFF</span>
+                  <% if on_discount && product.price.to_f > 0 %>
+                    <span class="pcard-discount"><%= ((product.price - product.discount_price) * 100 / product.price).round %>% OFF</span>
+                  <% end %>
+
+                  <%= link_to edit_admin_product_path(product), class: "pcard-edit", title: "Edit product", target: "_blank" do %>
+                    <i class="bi bi-pencil"></i>
                   <% end %>
                 </div>
 
-                <%# Product Details %>
-                <div class="card-body d-flex flex-column">
-                  <div class="d-flex justify-content-between align-items-start mb-2">
-                    <small class="text-muted"><%= product.category&.name || 'No Category' %></small>
-                    <div class="d-flex align-items-center gap-1">
-                      <small class="text-muted">SKU: <%= product.sku %></small>
-                      <%= link_to edit_admin_product_path(product),
-                          class: "btn btn-sm btn-outline-secondary ms-1",
-                          title: "Edit Product Details",
-                          target: "_blank" do %>
-                        <i class="bi bi-pencil-square"></i>
-                      <% end %>
+                <div class="pcard-body">
+                  <div class="pcard-meta">
+                    <span class="pcard-cat" title="<%= product.category&.name || 'No Category' %>"><%= product.category&.name || 'No Category' %></span>
+                    <span class="pcard-sku" title="<%= product.sku %>"><%= product.sku %></span>
+                  </div>
+
+                  <h6 class="pcard-title" title="<%= product.name %>"><%= product.name %></h6>
+
+                  <%# Price + GST strip - always the same height %>
+                  <div class="pcard-price">
+                    <span class="pcard-amount">₹<%= inr.call(final_price) %></span>
+                    <% if on_discount %>
+                      <span class="pcard-mrp">₹<%= inr.call(product.price) %></span>
+                    <% end %>
+                  </div>
+                  <% if gst_rate.to_f > 0 %>
+                    <div class="pcard-tax has-gst" title="Base ₹<%= inr.call(base_price) %> + GST ₹<%= inr.call(gst_amount) %>">
+                      <span class="pcard-tax-tag">GST <%= gst_label %>%</span>
+                      <span class="pcard-tax-text">₹<%= inr.call(base_price) %> + ₹<%= inr.call(gst_amount) %> tax</span>
                     </div>
-                  </div>
+                  <% else %>
+                    <div class="pcard-tax no-gst">
+                      <span class="pcard-tax-tag">No GST</span>
+                      <span class="pcard-tax-text">Tax-free item</span>
+                    </div>
+                  <% end %>
 
-                  <h6 class="card-title mb-2" style="min-height: 48px;"><%= product.name %></h6>
-
-                  <%# Price %>
-                  <div class="mb-3">
-                    <%
-                      # Get the selling price (including any discounts and GST)
-                      selling_price = product.respond_to?(:discount_price) && product.discount_price.present? && product.discount_price != product.price ? product.discount_price : product.price
-
-                      # For GST enabled products, calculate base price and GST
-                      if product.gst_enabled && product.gst_percentage.present? && product.gst_percentage > 0
-                        gst_rate = product.gst_percentage
-                        # selling_price includes GST, so extract base price
-                        base_price = selling_price / (1 + (gst_rate / 100.0))
-                        gst_amount = selling_price - base_price
-                        final_price = selling_price
-                      else
-                        base_price = selling_price
-                        gst_rate = 0
-                        gst_amount = 0
-                        final_price = selling_price
-                      end
-                    %>
-
-                    <% if product.respond_to?(:discount_price) && product.discount_price.present? && product.discount_price != product.price %>
-                      <div class="d-flex align-items-center gap-2">
-                        <span class="h6 text-success mb-0">₹<%= number_with_delimiter(final_price.round(2)) %></span>
-                        <small class="text-muted text-decoration-line-through">₹<%= number_with_delimiter(product.price) %></small>
-                      </div>
-                    <% else %>
-                      <span class="h6 text-primary mb-0">₹<%= number_with_delimiter(final_price.round(2)) %></span>
-                    <% end %>
-
-                    <% if product.gst_enabled && gst_rate > 0 %>
-                      <small class="text-muted d-block">
-                        Base: ₹<%= number_with_delimiter(base_price.round(2)) %> + GST: ₹<%= number_with_delimiter(gst_amount.round(2)) %> (<%= gst_rate %>%) = ₹<%= number_with_delimiter(final_price.round(2)) %>
-                      </small>
-                    <% end %>
-                  </div>
-
-
-                  <%# Quantity and Add to Cart %>
-                  <div class="mt-3">
+                  <%# Actions pinned to the bottom so every card lines up %>
+                  <div class="pcard-actions">
                     <% if current_stock > 0 %>
-                      <% if product.has_multiple_quantities? %>
-                        <!-- Variant Selector -->
-                        <div class="mb-3">
-                          <label class="form-label fw-bold small">Quantity Option</label>
-                          <select class="form-select variant-select" id="variant-select-<%= product.id %>" data-product-id="<%= product.id %>">
+                      <div class="pcard-option">
+                        <% if product.has_multiple_quantities? %>
+                          <select class="form-select form-select-sm variant-select" id="variant-select-<%= product.id %>" data-product-id="<%= product.id %>" aria-label="Quantity option">
                             <% product.sorted_variants.each do |v| %>
                               <option value="<%= v.id %>"
                                       data-price="<%= v.price_with_gst %>"
@@ -166,74 +155,43 @@
                                       data-label="<%= v.label %>"
                                       <%= 'selected' if v.is_default? %>
                                       <%= 'disabled' unless v.in_stock? %>>
-                                <%= v.label %> - ₹<%= number_with_delimiter(v.price_with_gst.round(2)) %> (<%= v.available_stock.to_i %> in stock)
+                                <%= v.label %> - ₹<%= inr.call(v.price_with_gst) %> (<%= v.available_stock.to_i %> left)
                               </option>
                             <% end %>
                           </select>
-                        </div>
-                      <% end %>
-
-                      <!-- Quantity Selector -->
-                      <div class="mb-3">
-                        <label class="form-label fw-bold small">
-                          Quantity
-                          <span class="badge bg-info-subtle text-info ms-1">
-                            Max: <%= current_stock.to_i %>
-                          </span>
-                        </label>
-                        <div class="input-group">
-                          <button class="btn btn-outline-primary" type="button" onclick="decreaseQuantity(<%= product.id %>)" style="width: 45px; height: 45px; border-radius: 8px 0 0 8px;">
-                            <i class="bi bi-dash fw-bold"></i>
-                          </button>
-                          <input type="number" id="qty-<%= product.id %>" value="1" min="0.1" step="0.1" max="<%= current_stock %>" class="form-control text-center fw-bold" style="height: 45px; font-size: 1.1rem;" onchange="validateQuantity(<%= product.id %>, <%= current_stock %>)">
-                          <button class="btn btn-outline-primary" type="button" onclick="increaseQuantity(<%= product.id %>)" style="width: 45px; height: 45px; border-radius: 0 8px 8px 0;">
-                            <i class="bi bi-plus fw-bold"></i>
-                          </button>
-                        </div>
-
-                        <%# Simple Stock Warning - Only for Low Stock %>
-                        <% if product.low_stock? %>
-                          <small class="text-warning d-block mt-1">
-                            <i class="bi bi-exclamation-triangle-fill"></i>
-                            <strong>Low Stock!</strong> Only <%= current_stock.to_i %> left
-                          </small>
+                        <% else %>
+                          <div class="pcard-option-single"><i class="bi bi-box"></i> Single pack</div>
                         <% end %>
                       </div>
 
-                      <!-- Add to Cart Button -->
-                      <%
-                        # Use the same calculation logic as the display
-                        cart_final_price = final_price
-                        cart_base_price = base_price
-                        cart_gst_rate = gst_rate
-                      %>
+                      <div class="pcard-qty-row">
+                        <div class="pcard-qty">
+                          <button type="button" onclick="decreaseQuantity(<%= product.id %>)" aria-label="Decrease"><i class="bi bi-dash"></i></button>
+                          <input type="number" id="qty-<%= product.id %>" value="1" min="0.1" step="0.1" max="<%= current_stock %>" onchange="validateQuantity(<%= product.id %>, <%= current_stock %>)" aria-label="Quantity">
+                          <button type="button" onclick="increaseQuantity(<%= product.id %>)" aria-label="Increase"><i class="bi bi-plus"></i></button>
+                        </div>
+                        <span class="pcard-max">Max <%= current_stock.to_i %></span>
+                      </div>
+
                       <% if product.has_multiple_quantities? %>
-                        <button class="btn btn-primary w-100 add-to-cart-variant-btn"
+                        <button type="button" class="pcard-cart add-to-cart-variant-btn"
                                 data-product-id="<%= product.id %>"
                                 data-product-name="<%= j(product.name) %>">
-                          <i class="bi bi-cart-plus me-2"></i>Add to Cart
+                          <i class="bi bi-cart-plus"></i> Add to Cart
                         </button>
                       <% else %>
-                        <button class="btn btn-primary w-100"
-                                onclick="addToCart(<%= product.id %>, '<%= j(product.name) %>', <%= cart_final_price %>, <%= current_stock %>, <%= cart_base_price %>, <%= cart_gst_rate %>)"
-                                data-base-price="<%= cart_base_price %>"
-                                data-gst-rate="<%= cart_gst_rate %>"
-                                data-final-price="<%= cart_final_price %>"
-                                <%= 'disabled' if product.out_of_stock? %>>
-                          <% if product.out_of_stock? %>
-                            <i class="bi bi-x-circle me-2"></i>Out of Stock
-                          <% else %>
-                            <i class="bi bi-cart-plus me-2"></i>Add to Cart
-                          <% end %>
+                        <button type="button" class="pcard-cart"
+                                onclick="addToCart(<%= product.id %>, '<%= j(product.name) %>', <%= final_price %>, <%= current_stock %>, <%= base_price %>, <%= gst_rate %>)"
+                                data-base-price="<%= base_price %>"
+                                data-gst-rate="<%= gst_rate %>"
+                                data-final-price="<%= final_price %>">
+                          <i class="bi bi-cart-plus"></i> Add to Cart
                         </button>
                       <% end %>
                     <% else %>
-                      <div class="text-center">
-                        <button class="btn btn-danger w-100" disabled>
-                          <i class="bi bi-x-circle me-2"></i>SOLD OUT
-                        </button>
-                        <small class="text-muted mt-1 d-block">Product is currently out of stock</small>
-                      </div>
+                      <div class="pcard-option"><div class="pcard-option-single text-danger"><i class="bi bi-slash-circle"></i> Currently unavailable</div></div>
+                      <div class="pcard-qty-row"></div>
+                      <button type="button" class="pcard-cart is-disabled" disabled><i class="bi bi-x-circle"></i> Sold Out</button>
                     <% end %>
                   </div>
                 </div>
@@ -1510,17 +1468,9 @@ function setupSearch() {
     searchInput.addEventListener('input', function() {
       const searchTerm = this.value.toLowerCase();
       document.querySelectorAll('.product-grid-item').forEach(card => {
-        const name = card.querySelector('h6')?.textContent?.toLowerCase() || '';
-        const categoryElement = card.querySelector('small');
-        const category = categoryElement?.textContent?.toLowerCase() || '';
+        const haystack = card.dataset.search || card.textContent.toLowerCase();
 
-        // Get the SKU from the second small element (SKU: xxx format)
-        const skuElement = card.querySelectorAll('small')[1];
-        const sku = skuElement?.textContent?.toLowerCase() || '';
-
-        if (name.includes(searchTerm) ||
-            category.includes(searchTerm) ||
-            sku.includes(searchTerm)) {
+        if (haystack.includes(searchTerm)) {
           card.style.display = 'block';
         } else {
           card.style.display = 'none';
@@ -1894,6 +1844,86 @@ function showBookingDateAlert(message, type, icon) {
 </script>
 
 <style>
+/* ---------- Booking product cards ---------- */
+.pcard {
+  --accent: #4f46e5; --accent-dark: #4338ca;
+  position: relative; display: flex; flex-direction: column;
+  background: #fff; border-radius: 16px; overflow: hidden;
+  border: 1px solid #eef0f4; box-shadow: 0 2px 10px rgba(15, 23, 42, .05);
+  transition: transform .25s ease, box-shadow .25s ease, border-color .25s ease;
+}
+.pcard::before { content: ''; position: absolute; inset: 0 0 auto 0; height: 4px; z-index: 2;
+  background: linear-gradient(90deg, var(--accent), var(--accent-dark)); }
+.pcard:hover { transform: translateY(-4px); border-color: color-mix(in srgb, var(--accent) 35%, #fff);
+  box-shadow: 0 12px 28px color-mix(in srgb, var(--accent) 18%, transparent); }
+
+.pcard-media { position: relative; height: 170px; flex-shrink: 0; overflow: hidden;
+  background: color-mix(in srgb, var(--accent) 7%, #fff); }
+.pcard-img { width: 100%; height: 100%; object-fit: cover; transition: transform .4s ease; }
+.pcard:hover .pcard-img { transform: scale(1.04); }
+.pcard-placeholder { height: 100%; display: flex; align-items: center; justify-content: center;
+  background: radial-gradient(circle at 30% 20%, color-mix(in srgb, var(--accent) 18%, #fff), color-mix(in srgb, var(--accent) 6%, #fff)); }
+.pcard-initial { width: 72px; height: 72px; border-radius: 20px; display: flex; align-items: center; justify-content: center;
+  font-size: 2rem; font-weight: 700; color: #fff; transform: rotate(-6deg);
+  background: linear-gradient(135deg, var(--accent), var(--accent-dark));
+  box-shadow: 0 8px 20px color-mix(in srgb, var(--accent) 35%, transparent); }
+
+.pcard-stock, .pcard-discount { position: absolute; top: 12px; font-size: .7rem; font-weight: 600;
+  padding: 4px 9px; border-radius: 999px; backdrop-filter: blur(6px); display: inline-flex; gap: 4px; align-items: center; }
+.pcard-stock { right: 10px; }
+.pcard-stock.is-ok  { background: rgba(236, 253, 245, .92); color: #047857; }
+.pcard-stock.is-low { background: rgba(255, 247, 237, .95); color: #c2410c; }
+.pcard-stock.is-out { background: rgba(254, 242, 242, .95); color: #b91c1c; }
+.pcard-discount { left: 10px; background: #16a34a; color: #fff; }
+.pcard-edit { position: absolute; bottom: 10px; right: 10px; width: 32px; height: 32px; border-radius: 10px;
+  display: flex; align-items: center; justify-content: center; background: rgba(255,255,255,.92);
+  color: #475569; text-decoration: none; box-shadow: 0 2px 8px rgba(0,0,0,.1); opacity: 0; transition: opacity .2s; }
+.pcard:hover .pcard-edit, .pcard-edit:focus { opacity: 1; }
+.pcard-edit:hover { color: var(--accent); }
+
+.pcard-body { flex: 1; display: flex; flex-direction: column; padding: 14px 16px 16px; }
+.pcard-meta { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px; }
+.pcard-cat { font-size: .68rem; font-weight: 700; text-transform: uppercase; letter-spacing: .05em;
+  color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, #fff);
+  padding: 3px 8px; border-radius: 6px; max-width: 60%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pcard-sku { font-size: .68rem; color: #94a3b8; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pcard-title { font-size: .98rem; font-weight: 600; color: #0f172a; line-height: 1.35; margin: 0 0 8px;
+  height: 2.7em; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+
+.pcard-price { display: flex; align-items: baseline; gap: 8px; }
+.pcard-amount { font-size: 1.3rem; font-weight: 700; color: var(--accent-dark); letter-spacing: -.01em; }
+.pcard-mrp { font-size: .8rem; color: #94a3b8; text-decoration: line-through; }
+.pcard-tax { display: flex; align-items: center; gap: 6px; margin-top: 6px; height: 24px; font-size: .72rem; min-width: 0; }
+.pcard-tax-tag { font-weight: 700; padding: 2px 7px; border-radius: 6px; white-space: nowrap; }
+.pcard-tax-text { color: #64748b; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pcard-tax.has-gst .pcard-tax-tag { background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; }
+.pcard-tax.no-gst  .pcard-tax-tag { background: #f1f5f9; color: #475569; border: 1px dashed #cbd5e1; }
+
+.pcard-actions { margin-top: auto; padding-top: 14px; display: flex; flex-direction: column; gap: 10px; }
+.pcard-option { height: 34px; }
+.pcard-option .form-select { height: 34px; font-size: .8rem; border-radius: 10px; border-color: #e2e8f0; }
+.pcard-option .form-select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 15%, transparent); }
+.pcard-option-single { height: 34px; display: flex; align-items: center; gap: 6px; font-size: .78rem; color: #64748b;
+  padding: 0 10px; border-radius: 10px; background: #f8fafc; border: 1px solid #f1f5f9; }
+.pcard-qty-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 38px; }
+.pcard-qty { display: flex; align-items: center; height: 38px; border: 1px solid #e2e8f0; border-radius: 10px; overflow: hidden; background: #fff; }
+.pcard-qty button { width: 36px; height: 100%; border: 0; background: #f8fafc; color: var(--accent); font-size: 1rem; transition: background .15s; }
+.pcard-qty button:hover { background: color-mix(in srgb, var(--accent) 12%, #fff); }
+.pcard-qty input { width: 56px; height: 100%; border: 0; text-align: center; font-weight: 700; font-size: .95rem; -moz-appearance: textfield; }
+.pcard-qty input:focus { outline: none; background: color-mix(in srgb, var(--accent) 5%, #fff); }
+.pcard-qty input::-webkit-outer-spin-button, .pcard-qty input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+.pcard-max { font-size: .7rem; font-weight: 600; color: #64748b; background: #f1f5f9; padding: 3px 8px; border-radius: 999px; white-space: nowrap; }
+.pcard-cart { height: 42px; border: 0; border-radius: 12px; color: #fff; font-weight: 600; font-size: .88rem;
+  display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%;
+  background: linear-gradient(135deg, var(--accent), var(--accent-dark));
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--accent) 30%, transparent); transition: filter .15s, transform .15s; }
+.pcard-cart:hover { filter: brightness(1.08); transform: translateY(-1px); }
+.pcard-cart:active { transform: translateY(0); }
+.pcard button { text-transform: none !important; letter-spacing: normal !important; }
+.pcard-qty button { border-radius: 0 !important; box-shadow: none !important; }
+.pcard-cart.is-disabled { background: #e2e8f0; color: #94a3b8; box-shadow: none; cursor: not-allowed; transform: none; }
+
 /* Hover effects */
 .hover-lift {
   transition: transform 0.3s ease, box-shadow 0.3s ease;
