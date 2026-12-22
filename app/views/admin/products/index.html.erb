@@ -184,9 +184,9 @@
                     <% end %>
 
                     <!-- Profit Info -->
-                    <% if product.buying_price.present? %>
+                    <% if product.effective_buying_price.present? %>
                       <div class="small mt-1">
-                        <span class="text-muted">Cost: ₹<%= product.buying_price.round(2) %></span>
+                        <span class="text-muted">Cost: ₹<%= product.effective_buying_price.round(2) %></span>
                         <span class="mx-1">•</span>
                         <span class="<%= product.profit_status_class %> fw-medium">
                           Profit: ₹<%= product.profit_amount.round(2) %>

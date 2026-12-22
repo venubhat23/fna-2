@@ -792,7 +792,24 @@ class Admin::ReportsController < Admin::ApplicationController
 
     all_product_ids = (outlet_booking_data.keys + subscription_booking_data.keys +
                         invoice_data.keys + milk_qty_data.keys).uniq
-    products_map = Product.where(id: all_product_ids).index_by(&:id)
+    products_map = Product.includes(:product_variants).where(id: all_product_ids).index_by(&:id)
+
+    # Booked qty per (product, variant) so multi-quantity products are costed at
+    # the buying price of the pack actually sold, not a stale product-level value.
+    booking_variant_qty = BookingItem
+      .joins(:booking)
+      .where(bookings: booking_range)
+      .group(:product_id, :product_variant_id)
+      .sum(:quantity) rescue {}
+    variants_map = products_map.values.flat_map(&:product_variants).index_by(&:id)
+    booking_cost_data = Hash.new(0.0)
+    booking_variant_qty.each do |(pid, vid), q|
+      product = products_map[pid]
+      next unless product
+      variant = variants_map[vid]
+      unit_cost = variant && variant.buying_price.to_f > 0 ? variant.buying_price : product.effective_buying_price
+      booking_cost_data[pid] += q.to_f * unit_cost.to_f
+    end
 
     @business_report_data = all_product_ids.map do |pid|
       product = products_map[pid]
@@ -813,7 +830,9 @@ class Admin::ReportsController < Admin::ApplicationController
       subscription_qty = sb[:qty] + milk_qty
       subscription_selling_price = sb[:selling_price] + milk_selling_price
       qty = b[:qty] + subscription_qty + i[:qty]
-      buying_price = qty * (product.buying_price || 0)
+      # Invoice and milk lines carry no variant, so they use the product's effective cost.
+      buying_price = booking_cost_data[pid] +
+                     (milk_qty + i[:qty]) * product.effective_buying_price.to_f
       selling_price = b[:selling_price] + subscription_selling_price + i[:selling_price]
       {
         product_id:              pid,

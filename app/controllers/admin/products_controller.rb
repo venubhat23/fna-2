@@ -65,7 +65,7 @@ class Admin::ProductsController < Admin::ApplicationController
         product.category&.name,
         money.call(product.original_price || product.price),
         money.call(product.selling_price),
-        money.call(product.buying_price),
+        money.call(product.effective_buying_price),
         product.gst_enabled ? "#{product.gst_percentage.to_f.to_s.sub(/\.0$/, '')}%" : 'No',
         product.stock.to_i,
         product.product_variants.size,
