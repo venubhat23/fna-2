@@ -939,6 +939,8 @@ class Admin::ReportsController < Admin::ApplicationController
       address: params[:address].to_s.strip.presence
     }
     @report = CustomerBookingReport.new(**@filters)
+    # Addresses come live from the customer record; never serve a cached page.
+    response.headers['Cache-Control'] = 'no-store, no-cache, must-revalidate'
     @stores = Store.order(:name)
     @delivery_persons = DeliveryPerson.order(:first_name, :last_name)
     @products = Product.order(:name).pluck(:name, :id)
@@ -1037,7 +1039,7 @@ class Admin::ReportsController < Admin::ApplicationController
     CSV.generate do |csv|
       case view
       when 'items'
-        csv << ['Booking Date', 'Delivery Date', 'Booking', 'Customer', 'Phone', 'Delivery Address', 'Product', 'Qty', 'Unit', 'Unit Price (Rs)',
+        csv << ['Booking Date', 'Delivery Date', 'Booking', 'Customer', 'Phone', 'Billing Address', 'Product', 'Qty', 'Unit', 'Unit Price (Rs)',
                 'Discount (Rs)', 'Amount (Rs)', 'Status', 'Delivery Person', 'Store']
         items = report.items.to_a
         items.each do |i|
@@ -1054,13 +1056,13 @@ class Admin::ReportsController < Admin::ApplicationController
         rows.each { |r| csv << [r[:name], r[:pack], r[:unit], r[:qty].round(2), r[:bookings], r[:amount]] }
         csv << ['TOTAL', '', '', rows.sum { |r| r[:qty] }.round(2), '', rows.sum { |r| r[:amount] }.round(2)]
       when 'customers'
-        csv << ['Customer', 'Phone', 'Address', 'Bookings', 'Delivered', 'Total Qty', 'Amount (Rs)', 'Last Booking']
+        csv << ['Customer', 'Phone', 'Billing Address', 'Bookings', 'Delivered', 'Total Qty', 'Amount (Rs)', 'Last Booking']
         report.customer_rows.each do |r|
           csv << [r[:name], r[:phone], r[:address], r[:bookings], r[:delivered], r[:qty].round(2), r[:amount].round(2),
                   r[:last_date]&.strftime('%d/%m/%Y')]
         end
       else
-        csv << ['Booking Date', 'Delivery Date', 'Booking', 'Customer', 'Phone', 'Delivery Address', 'Items', 'Total Qty',
+        csv << ['Booking Date', 'Delivery Date', 'Booking', 'Customer', 'Phone', 'Billing Address', 'Items', 'Total Qty',
                 'Amount (Rs)', 'Payment', 'Status', 'Delivery Person', 'Store']
         report.bookings.each do |b|
           items = b.booking_items.map { |i| "#{CustomerBookingReport.item_label(i)} x #{CustomerBookingReport.qty_with_unit(i)}" }.join('; ')

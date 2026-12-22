@@ -64,7 +64,7 @@
   <% case @view %>
   <% when 'items' %>
     <table>
-      <thead><tr><th>#</th><th>Date</th><th>Delivery</th><th>Booking</th><th>Customer</th><th>Phone</th><th>Delivery Address</th><th>Product</th><th class="r">Qty</th><th>Unit</th><th class="r">Amount</th><th>Status</th></tr></thead>
+      <thead><tr><th>#</th><th>Date</th><th>Delivery</th><th>Booking</th><th>Customer</th><th>Phone</th><th>Billing Address</th><th>Product</th><th class="r">Qty</th><th>Unit</th><th class="r">Amount</th><th>Status</th></tr></thead>
       <tbody>
         <% @items.each_with_index do |i, idx| b = i.booking %>
           <tr>
@@ -88,7 +88,7 @@
 
   <% when 'customers' %>
     <table>
-      <thead><tr><th>#</th><th>Customer</th><th>Phone</th><th>Address</th><th class="r">Bookings</th><th class="r">Delivered</th><th class="r">Total Qty</th><th class="r">Amount</th><th>Last Booking</th></tr></thead>
+      <thead><tr><th>#</th><th>Customer</th><th>Phone</th><th>Billing Address</th><th class="r">Bookings</th><th class="r">Delivered</th><th class="r">Total Qty</th><th class="r">Amount</th><th>Last Booking</th></tr></thead>
       <tbody>
         <% @customer_rows.each_with_index do |r, idx| %>
           <tr>
@@ -129,7 +129,7 @@
 
   <% else %>
     <table>
-      <thead><tr><th class="tick">✓</th><th>#</th><th>Date</th><th>Delivery</th><th>Booking</th><th>Customer</th><th>Phone</th><th>Delivery Address</th><th>Items × Qty</th><th class="r">Qty</th><th class="r">Amount</th><th>Payment</th><th>Status</th><th>Delivery By</th></tr></thead>
+      <thead><tr><th class="tick">✓</th><th>#</th><th>Date</th><th>Delivery</th><th>Booking</th><th>Customer</th><th>Phone</th><th>Billing Address</th><th>Items × Qty</th><th class="r">Qty</th><th class="r">Amount</th><th>Payment</th><th>Status</th><th>Delivery By</th></tr></thead>
       <tbody>
         <% @bookings.each_with_index do |b, idx| %>
           <tr>

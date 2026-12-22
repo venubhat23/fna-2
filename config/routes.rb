@@ -410,6 +410,7 @@ Rails.application.routes.draw do
         post :complete_till_today
         get :complete_filtered_preview
         post :complete_filtered
+        get :search_customers
         delete :delete_all
       end
     end

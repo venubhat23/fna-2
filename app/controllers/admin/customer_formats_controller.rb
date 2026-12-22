@@ -13,18 +13,16 @@ class Admin::CustomerFormatsController < Admin::ApplicationController
     @customer_formats = CustomerFormat.includes(:customer, :product, :delivery_person)
 
     # Apply filters
-    @customer_formats = filter_by_status(@customer_formats)
-    @customer_formats = filter_by_customer(@customer_formats)
-    @customer_formats = filter_by_pattern(@customer_formats)
+    @customer_formats = apply_filters(@customer_formats)
 
     @customer_formats = @customer_formats.order(created_at: :desc).page(params[:page]).per(20)
 
     # For filter options - cached, since this page does a full reload on every filter
     # change and previously loaded every customer/product/delivery person as full AR
     # objects (not even pluck) on every single request.
-    @customers = FILTER_LOCAL_CACHE.fetch('admin_customer_formats_filter_customers', 10.minutes) do
-      Customer.all.pluck(:first_name, :last_name, :id).map { |f, l, id| ["#{f} #{l}".strip, id] }
-    end
+    # Customers are searched via AJAX (Select2 -> search_customers); only the
+    # currently selected one is needed to pre-fill the dropdown.
+    @selected_customer = Customer.where(id: params[:customer_id]).pick(:first_name, :last_name, :id) if params[:customer_id].present?
     @products = FILTER_LOCAL_CACHE.fetch('admin_customer_formats_filter_products', 10.minutes) do
       Product.where(status: 'active').pluck(:name, :id)
     end
@@ -44,9 +42,7 @@ class Admin::CustomerFormatsController < Admin::ApplicationController
   # GET /admin/customer_formats/export(.csv|.pdf) - every format matching the index filters
   def export
     formats = CustomerFormat.includes(:customer, :product, :delivery_person)
-    formats = filter_by_status(formats)
-    formats = filter_by_customer(formats)
-    formats = filter_by_pattern(formats)
+    formats = apply_filters(formats)
     formats = formats.order(created_at: :desc)
 
     rows = formats.map do |cf|
@@ -67,7 +63,7 @@ class Admin::CustomerFormatsController < Admin::ApplicationController
     render_table_export(
       title: 'Customer Formats',
       filename: 'customer_formats',
-      subtitle: export_filter_summary(status: 'Status', customer_id: 'Customer ID', pattern: 'Pattern'),
+      subtitle: export_filter_summary(q: 'Search', status: 'Status', customer_id: 'Customer ID', product_id: 'Product ID', delivery_person_id: 'Delivery Person ID', pattern: 'Pattern'),
       headers: ['ID', 'Customer', 'Mobile', 'Product', 'Qty', 'Pattern', 'Days', 'Delivery Person', 'Status', 'Created'],
       rows: rows
     )
@@ -120,10 +116,12 @@ class Admin::CustomerFormatsController < Admin::ApplicationController
   # Search helpers for AJAX calls
   def search_customers
     term = params[:q]
-    customers = Customer.where("CONCAT(first_name, ' ', last_name) ILIKE ?", "%#{term}%")
+    like = "%#{ActiveRecord::Base.sanitize_sql_like(term.to_s.strip)}%"
+    customers = Customer.where("CONCAT_WS(' ', first_name, last_name) ILIKE :t OR mobile ILIKE :t", t: like)
+                       .order(:first_name)
                        .limit(20)
-                       .pluck(:first_name, :last_name, :id)
-                       .map { |f, l, id| { id: id, text: "#{f} #{l}".strip } }
+                       .pluck(:first_name, :last_name, :mobile, :id)
+                       .map { |f, l, m, id| { id: id, text: ["#{f} #{l}".strip, m.presence].compact.join(' - ') } }
     render json: { results: customers }
   end
 
@@ -325,6 +323,44 @@ class Admin::CustomerFormatsController < Admin::ApplicationController
     @delivery_people = DeliveryPerson.where(status: true).map { |dp| ["#{dp.first_name} #{dp.last_name}", dp.id] }
     @pattern_options = CustomerFormat::PATTERN_OPTIONS.map { |pattern| [pattern.humanize, pattern] }
     @status_options = CustomerFormat::STATUS_OPTIONS.map { |status| [status.humanize, status] }
+  end
+
+  def apply_filters(scope)
+    scope = filter_by_search(scope)
+    scope = filter_by_status(scope)
+    scope = filter_by_customer(scope)
+    scope = filter_by_product(scope)
+    scope = filter_by_delivery_person(scope)
+    filter_by_pattern(scope)
+  end
+
+  # Free-text search on customer name/mobile/email and product name.
+  # Subqueries (not joins) so it composes cleanly with includes/order/page.
+  def filter_by_search(customer_formats)
+    term = params[:q].to_s.strip
+    return customer_formats if term.blank?
+
+    like = "%#{ActiveRecord::Base.sanitize_sql_like(term)}%"
+    customer_ids = Customer.where(
+      "CONCAT_WS(' ', first_name, last_name) ILIKE :t OR mobile ILIKE :t OR email ILIKE :t", t: like
+    ).select(:id)
+    product_ids = Product.where('name ILIKE ?', like).select(:id)
+
+    scope = customer_formats.where(customer_id: customer_ids).or(customer_formats.where(product_id: product_ids))
+    scope = scope.or(customer_formats.where(id: term.to_i)) if term.match?(/\A\d+\z/)
+    scope
+  end
+
+  def filter_by_product(customer_formats)
+    params[:product_id].present? ? customer_formats.where(product_id: params[:product_id]) : customer_formats
+  end
+
+  def filter_by_delivery_person(customer_formats)
+    case params[:delivery_person_id]
+    when nil, '' then customer_formats
+    when 'unassigned' then customer_formats.where(delivery_person_id: nil)
+    else customer_formats.where(delivery_person_id: params[:delivery_person_id])
+    end
   end
 
   def filter_by_status(customer_formats)

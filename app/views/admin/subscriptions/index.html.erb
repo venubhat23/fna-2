@@ -161,7 +161,7 @@
 .sub-actions .btn-outline-danger  { background: #fde8ea; color: #dc3545; }
 </style>
 <% content_for :title, "Subscriptions Management" %>
-<% list_state = params.permit(:page, :status, :start_date, :end_date, :month, :customer_id, :delivery_person_id).to_h %>
+<% list_state = params.permit(:page, :status, :start_date, :end_date, :month, :customer_id, :delivery_person_id, :search).to_h %>
 
 <!-- Page Header -->
 <div class="d-flex justify-content-between align-items-center mb-4">
@@ -351,12 +351,10 @@
       <h5 class="mb-0">Subscription List</h5>
       <div class="d-flex gap-2">
         <!-- Filters -->
-        <%= form_with url: admin_subscriptions_path, method: :get, local: true, class: "d-flex gap-2 align-items-center" do |form| %>
-          <!-- Hidden fields to preserve other filter values -->
-          <%= form.hidden_field :search, value: params[:search] if params[:search].present? %>
+        <%= form_with url: admin_subscriptions_path, method: :get, local: true, id: "subFilterForm", class: "d-flex flex-wrap gap-2 align-items-center", data: { turbo: false } do |form| %>
+          <!-- Hidden fields to preserve filters that have no control here -->
           <%= form.hidden_field :start_date, value: params[:start_date] if params[:start_date].present? %>
           <%= form.hidden_field :end_date, value: params[:end_date] if params[:end_date].present? %>
-          <%= form.hidden_field :month, value: params[:month] if params[:month].present? %>
 
           <!-- Status Filter -->
           <%= form.select :status,
@@ -398,11 +396,12 @@
 
           <!-- Customer Filter -->
           <%= form.select :customer_id,
-              options_for_select([['All Customers', '']] + @customers, params[:customer_id]),
+              options_for_select([['All Customers', '']] + (@selected_customer ? [["#{@selected_customer[0]} #{@selected_customer[1]}".strip, @selected_customer[2]]] : []), params[:customer_id]),
               {},
               {
                 class: "form-select select2",
-                style: "width: 200px;"
+                style: "width: 200px;",
+                data: { url: search_customers_admin_subscriptions_path }
               } %>
 
           <!-- Delivery Person Filter -->
@@ -425,8 +424,7 @@
             <i class="bi bi-search position-absolute top-50 end-0 translate-middle-y me-3"></i>
           </div>
 
-          <!-- Hidden submit button -->
-          <%= form.submit "Search", class: "btn btn-outline-primary d-none" %>
+          <button type="submit" class="btn btn-outline-primary" title="Search"><i class="bi bi-search"></i></button>
         <% end %>
 
         <!-- Complete the filtered records' pending tasks -->
@@ -437,8 +435,8 @@
         <% end %>
 
         <!-- Clear Filters Button -->
-        <% if params[:status].present? || params[:customer_id].present? || params[:delivery_person_id].present? || params[:search].present? || params[:month].present? %>
-          <%= link_to admin_subscriptions_path, class: "btn btn-outline-secondary", title: "Clear all filters" do %>
+        <% if params[:status].present? || params[:customer_id].present? || params[:delivery_person_id].present? || params[:search].present? || params[:month].present? || params[:start_date].present? %>
+          <%= link_to admin_subscriptions_path, class: "btn btn-outline-secondary", title: "Clear all filters", data: { turbo: false } do %>
             <i class="bi bi-x-circle me-1"></i>
             Clear Filters
           <% end %>
@@ -1343,102 +1341,59 @@
 </style>
 
 <script>
-document.addEventListener('DOMContentLoaded', function() {
-  if (typeof $ !== 'undefined' && $.fn.select2) {
-    // Status dropdown
-    $('select[name="status"]').select2({
-      theme: 'bootstrap-5',
-      placeholder: 'All Status',
-      allowClear: true,
-      minimumResultsForSearch: Infinity, // Disable search for small lists
-      width: '180px'
+function initSubscriptionFilters() {
+  if (!(window.jQuery && jQuery.fn.select2)) return;
+  var $form = jQuery('#subFilterForm');
+  if (!$form.length || $form.data('select2-ready')) return;
+  $form.data('select2-ready', true);
+
+  function submitForm() { $form.trigger('submit'); }
+
+  // Small fixed lists - no search box needed
+  [['status', 'All Status', '180px'], ['month', 'All Months', '170px']].forEach(function(cfg) {
+    $form.find('select[name="' + cfg[0] + '"]').select2({
+      theme: 'bootstrap-5', placeholder: cfg[1], allowClear: true,
+      minimumResultsForSearch: Infinity, width: cfg[2]
     });
+  });
 
-    // Month dropdown
-    $('select[name="month"]').select2({
-      theme: 'bootstrap-5',
-      placeholder: 'All Months',
-      allowClear: true,
-      minimumResultsForSearch: Infinity, // Disable search for small lists
-      width: '170px'
-    });
+  // Delivery people - local searchable list
+  $form.find('select[name="delivery_person_id"]').select2({
+    theme: 'bootstrap-5', placeholder: 'Search delivery person...', allowClear: true, width: '200px'
+  });
 
-    // Customer dropdown with search
-    $('select[name="customer_id"]').select2({
-      theme: 'bootstrap-5',
-      placeholder: 'Search customers...',
-      allowClear: true,
-      width: '200px',
-      matcher: function(params, data) {
-        // If there are no search terms, return all data
-        if ($.trim(params.term) === '') {
-          return data;
-        }
+  // Customers - searched on the server as you type (name or mobile)
+  var $customer = $form.find('select[name="customer_id"]');
+  $customer.select2({
+    theme: 'bootstrap-5', placeholder: 'Search customers...', allowClear: true, width: '220px',
+    minimumInputLength: 1,
+    ajax: {
+      url: $customer.data('url'),
+      dataType: 'json',
+      delay: 250,
+      data: function(params) { return { q: params.term }; },
+      processResults: function(data) { return data; },
+      cache: true
+    }
+  });
 
-        // Skip if there is no 'text' property
-        if (typeof data.text === 'undefined') {
-          return null;
-        }
+  // Any dropdown change re-runs the filter (page resets to 1 since page isn't in the form)
+  $form.find('select').on('select2:select select2:clear', submitForm);
+}
 
-        // Search in customer name and phone number
-        var searchText = data.text.toLowerCase();
-        var searchTerm = params.term.toLowerCase();
-
-        // Check if search term matches customer name or phone number
-        if (searchText.indexOf(searchTerm) > -1) {
-          return data;
-        }
-
-        // Return null if the term should not be displayed
-        return null;
-      }
-    });
-
-    // Delivery person dropdown with search
-    $('select[name="delivery_person_id"]').select2({
-      theme: 'bootstrap-5',
-      placeholder: 'Search delivery person...',
-      allowClear: true,
-      width: '200px',
-      matcher: function(params, data) {
-        // If there are no search terms, return all data
-        if ($.trim(params.term) === '') {
-          return data;
-        }
-
-        // Skip if there is no 'text' property
-        if (typeof data.text === 'undefined') {
-          return null;
-        }
-
-        // Search in delivery person name and phone number
-        var searchText = data.text.toLowerCase();
-        var searchTerm = params.term.toLowerCase();
-
-        // Check if search term matches delivery person name or phone number
-        if (searchText.indexOf(searchTerm) > -1) {
-          return data;
-        }
-
-        // Return null if the term should not be displayed
-        return null;
-      }
-    });
-
-    // Handle form submission when Select2 dropdown changes
-    $('.select2').on('select2:select select2:clear', function (e) {
-      // Small delay to ensure the value is updated
-      setTimeout(function() {
-        $(e.target).closest('form').submit();
-      }, 100);
-    });
-  }
-
+function initSubscriptionsPage() {
+  initSubscriptionFilters();
   // Setup modal close handlers
   setupModalHandlers();
-});
+}
 
-let currentSubscriptionId = null;
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', initSubscriptionsPage);
+} else {
+  initSubscriptionsPage();
+}
+
+var currentSubscriptionId = null;
 
 // Setup modal handlers
 function setupModalHandlers() {
@@ -2485,9 +2440,9 @@ function bulkCompleteSubscriptions() {
   });
 }
 // ---- Complete Till Today (1st of this month -> today) ----
-let cttState = { total: 0, done: 0, running: false, startedAt: 0, timer: null };
+var cttState = { total: 0, done: 0, running: false, startedAt: 0, timer: null };
 // 'today' = Complete Till Today; 'filtered' = the "C" button (current list filters).
-let cttMode = { previewUrl: '/admin/subscriptions/complete_till_today_preview', runUrl: '/admin/subscriptions/complete_till_today', filtered: false };
+var cttMode = { previewUrl: '/admin/subscriptions/complete_till_today_preview', runUrl: '/admin/subscriptions/complete_till_today', filtered: false };
 
 // Current list filters (from the URL) as a query string, without page/search.
 function cttFilterQuery() {

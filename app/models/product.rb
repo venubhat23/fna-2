@@ -324,36 +324,46 @@ class Product < ApplicationRecord
   end
 
   # Profit margin calculations
+  # For multi-quantity products the real cost lives on the default variant
+  # (product.price is synced from it), so compare like with like.
+  def effective_buying_price
+    if has_multiple_quantities? && (dv = default_variant)&.buying_price.to_f > 0
+      dv.buying_price
+    else
+      buying_price
+    end
+  end
+
   def profit_amount
-    return 0 unless buying_price.present?
-    final_price_after_discount - buying_price
+    return 0 unless effective_buying_price.present?
+    final_price_after_discount - effective_buying_price
   end
 
   def profit_percentage
-    return 0 unless buying_price.present? && buying_price > 0
-    ((profit_amount / buying_price) * 100).round(2)
+    return 0 unless effective_buying_price.present? && effective_buying_price > 0
+    ((profit_amount / effective_buying_price) * 100).round(2)
   end
 
   def profit_margin_percentage
-    return 0 unless buying_price.present? && final_price_after_discount > 0
+    return 0 unless effective_buying_price.present? && final_price_after_discount > 0
     ((profit_amount / final_price_after_discount) * 100).round(2)
   end
 
   def cost_percentage
-    return 0 unless buying_price.present? && final_price_after_discount > 0
-    ((buying_price / final_price_after_discount) * 100).round(2)
+    return 0 unless effective_buying_price.present? && final_price_after_discount > 0
+    ((effective_buying_price / final_price_after_discount) * 100).round(2)
   end
 
   def profitable?
-    buying_price.present? && profit_amount > 0
+    effective_buying_price.present? && profit_amount > 0
   end
 
   def formatted_buying_price
-    buying_price.present? ? "₹#{buying_price}" : 'Not set'
+    effective_buying_price.present? ? "₹#{effective_buying_price}" : 'Not set'
   end
 
   def profit_status
-    return 'Unknown' unless buying_price.present?
+    return 'Unknown' unless effective_buying_price.present?
 
     if profit_amount > 0
       'Profitable'
@@ -365,7 +375,7 @@ class Product < ApplicationRecord
   end
 
   def profit_status_class
-    return 'text-muted' unless buying_price.present?
+    return 'text-muted' unless effective_buying_price.present?
 
     if profit_amount > 0
       'text-success'
@@ -1153,6 +1163,7 @@ class Product < ApplicationRecord
     return if all_variants.empty?
     default_v = all_variants.find(&:is_default) || all_variants.min_by { |v| v.weight.to_f }
     self.price = default_v.selling_price if default_v&.selling_price.present?
+    self.buying_price = default_v.buying_price if default_v&.buying_price.to_f > 0
   end
 
   def discount_price_validation

@@ -97,32 +97,104 @@
       </h6>
     </div>
     <div class="card-body">
-      <%= form_with url: admin_customer_formats_path, method: :get, local: true, class: "row g-3" do |form| %>
-        <div class="col-md-3">
+      <%= form_with url: admin_customer_formats_path, method: :get, local: true, id: "cfFilterForm", class: "row g-3 align-items-end", data: { turbo: false } do |form| %>
+        <div class="col-lg-4 col-md-6">
+          <label class="form-label small text-muted mb-1">Search</label>
+          <div class="input-group">
+            <span class="input-group-text"><i class="bi bi-search"></i></span>
+            <%= form.text_field :q, value: params[:q], class: "form-control",
+                placeholder: "Customer name, mobile, email, product or ID" %>
+          </div>
+        </div>
+        <div class="col-lg-2 col-md-6">
+          <label class="form-label small text-muted mb-1">Status</label>
           <%= form.select :status,
               options_for_select([['All Status', ''], ['Active', 'active'], ['Inactive', 'not_active']], params[:status]),
               {},
-              { class: "form-select", onchange: "this.form.submit()" } %>
+              { class: "form-select cf-select2", data: { placeholder: "All Status" } } %>
         </div>
-        <div class="col-md-3">
-          <%= form.select :customer_id,
-              options_for_select([['All Customers', '']] + @customers, params[:customer_id]),
+        <div class="col-lg-3 col-md-6">
+          <label class="form-label small text-muted mb-1">Pattern</label>
+          <%= form.select :pattern,
+              options_for_select([['All Patterns', '']] + CustomerFormat::PATTERN_OPTIONS.map { |p| [p.humanize, p] }, params[:pattern]),
               {},
-              { class: "form-select", onchange: "this.form.submit()" } %>
+              { class: "form-select cf-select2", data: { placeholder: "All Patterns" } } %>
         </div>
-        <div class="col-md-3">
+        <div class="col-lg-3 col-md-6">
+          <label class="form-label small text-muted mb-1">Customer</label>
+          <%= form.select :customer_id,
+              options_for_select([['All Customers', '']] + (@selected_customer ? [["#{@selected_customer[0]} #{@selected_customer[1]}".strip, @selected_customer[2]]] : []), params[:customer_id]),
+              {},
+              { class: "form-select", id: "cfCustomerFilter", data: { placeholder: "All Customers", url: search_customers_admin_customer_formats_path } } %>
+        </div>
+        <div class="col-lg-4 col-md-6">
+          <label class="form-label small text-muted mb-1">Product</label>
           <%= form.select :product_id,
               options_for_select([['All Products', '']] + @products, params[:product_id]),
               {},
-              { class: "form-select", onchange: "this.form.submit()" } %>
+              { class: "form-select cf-select2", data: { placeholder: "All Products" } } %>
         </div>
-        <div class="col-md-3">
+        <div class="col-lg-4 col-md-6">
+          <label class="form-label small text-muted mb-1">Delivery Person</label>
           <%= form.select :delivery_person_id,
-              options_for_select([['All Delivery People', '']] + @delivery_people, params[:delivery_person_id]),
+              options_for_select([['All Delivery People', ''], ['Unassigned', 'unassigned']] + @delivery_people, params[:delivery_person_id]),
               {},
-              { class: "form-select", onchange: "this.form.submit()" } %>
+              { class: "form-select cf-select2", data: { placeholder: "All Delivery People" } } %>
+        </div>
+        <div class="col-lg-4 col-md-12 d-flex gap-2">
+          <button type="submit" class="btn btn-primary flex-fill"><i class="bi bi-funnel"></i> Apply</button>
+          <%= link_to admin_customer_formats_path, class: "btn btn-outline-secondary flex-fill", data: { turbo: false } do %>
+            <i class="bi bi-x-circle"></i> Reset
+          <% end %>
         </div>
       <% end %>
+
+      <script>
+        (function() {
+          function initCfFilters() {
+            if (!(window.jQuery && jQuery.fn.select2)) return;
+            var $form = jQuery('#cfFilterForm');
+            if (!$form.length || $form.data('select2-ready')) return;
+            $form.data('select2-ready', true);
+
+            function submitForm() { $form.trigger('submit'); }
+
+            $form.find('.cf-select2').each(function() {
+              var $el = jQuery(this);
+              $el.select2({
+                theme: 'bootstrap-5',
+                width: '100%',
+                placeholder: $el.data('placeholder'),
+                allowClear: true
+              }).on('select2:select select2:clear', submitForm);
+            });
+
+            var $customer = jQuery('#cfCustomerFilter');
+            $customer.select2({
+              theme: 'bootstrap-5',
+              width: '100%',
+              placeholder: $customer.data('placeholder'),
+              allowClear: true,
+              minimumInputLength: 1,
+              ajax: {
+                url: $customer.data('url'),
+                dataType: 'json',
+                delay: 250,
+                data: function(params) { return { q: params.term }; },
+                processResults: function(data) { return data; },
+                cache: true
+              }
+            }).on('select2:select select2:clear', submitForm);
+          }
+
+          if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', initCfFilters);
+          } else {
+            initCfFilters();
+          }
+          document.addEventListener('turbo:load', initCfFilters);
+        })();
+      </script>
     </div>
   </div>
 

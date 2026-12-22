@@ -95,7 +95,7 @@
 <!-- Search and Filters -->
 <div class="card border-0 shadow-sm mb-4">
   <div class="card-body">
-    <%= form_with url: admin_invoices_path, method: :get, local: true, class: "search-form" do |f| %>
+    <%= form_with url: admin_invoices_path, method: :get, local: true, class: "search-form", id: "invoiceFilterForm", data: { turbo: false } do |f| %>
       <!-- First Row: Main Search and Status -->
       <div class="row g-3 align-items-end mb-3">
         <div class="col-lg-6 col-md-8">
@@ -110,12 +110,12 @@
                 ['Unpaid', 'unpaid'],
                 ['Partially Paid', 'partially_paid'],
                 ['Moved to Next Month', 'moved_to_next_month']
-              ], params[:status] || 'all'), {}, { class: "form-select" } %>
+              ], params[:status] || 'all'), {}, { class: "form-select", id: "invoiceStatusFilter" } %>
         </div>
         <div class="col-lg-3 col-md-12">
           <div class="d-flex gap-2">
             <%= f.submit "Search", class: "btn btn-primary" %>
-            <%= link_to "Reset", admin_invoices_path, class: "btn btn-outline-secondary" %>
+            <%= link_to "Reset", admin_invoices_path, class: "btn btn-outline-secondary", data: { turbo: false } %>
           </div>
         </div>
       </div>
@@ -136,7 +136,7 @@
                 options_for_select([['All Delivery Persons', 'all']] +
                                  @delivery_persons.map { |dp| [dp.display_name, dp.id] },
                                  params[:delivery_person_id] || 'all'),
-                {}, { class: "form-select" } %>
+                {}, { class: "form-select", id: "invoiceDeliveryPersonFilter" } %>
         </div>
         <div class="col-lg-3 col-md-6">
           <select name="customer_id" class="form-select" id="customerSelect">
@@ -151,11 +151,13 @@
         </div>
         <div class="col-lg-3 col-md-6">
           <%= f.date_field :date_from, value: params[:date_from],
-                          class: "form-control", placeholder: "From Date" %>
+                          class: "form-control", placeholder: "From Date", title: "From date",
+                          onchange: "this.form.requestSubmit()" %>
         </div>
         <div class="col-lg-3 col-md-6">
           <%= f.date_field :date_to, value: params[:date_to],
-                          class: "form-control", placeholder: "To Date" %>
+                          class: "form-control", placeholder: "To Date", title: "To date",
+                          onchange: "this.form.requestSubmit()" %>
         </div>
       </div>
     <% end %>
@@ -846,7 +848,7 @@
 
 <script>
 // Update the button to use onclick instead of Bootstrap modal
-document.addEventListener('DOMContentLoaded', function() {
+(document.readyState === 'loading' ? function(fn) { document.addEventListener('DOMContentLoaded', fn); } : function(fn) { fn(); })(function() {
   const generateBtn = document.querySelector('[data-bs-target="#bulkInvoiceModal"]');
   if (generateBtn) {
     generateBtn.removeAttribute('data-bs-toggle');
@@ -2079,7 +2081,7 @@ function closePartialPaymentModal() {
 }
 
 // Handle partial payment form submission
-document.addEventListener('DOMContentLoaded', function() {
+(document.readyState === 'loading' ? function(fn) { document.addEventListener('DOMContentLoaded', fn); } : function(fn) { fn(); })(function() {
   const partialPaymentForm = document.getElementById('partialPaymentForm');
   if (partialPaymentForm) {
     partialPaymentForm.addEventListener('submit', function(e) {
@@ -2185,7 +2187,7 @@ function processPartialPayment() {
 }
 
 // Enhanced search functionality
-document.addEventListener('DOMContentLoaded', function() {
+(document.readyState === 'loading' ? function(fn) { document.addEventListener('DOMContentLoaded', fn); } : function(fn) { fn(); })(function() {
   // Initialize Bootstrap tooltips for action buttons
   var tooltipTriggerList = [].slice.call(document.querySelectorAll('[data-bs-toggle="tooltip"]'));
   var tooltipList = tooltipTriggerList.map(function (tooltipTriggerEl) {
@@ -2218,21 +2220,19 @@ document.addEventListener('DOMContentLoaded', function() {
   }
   */
 
-  // Quick status filter
-  const statusSelect = document.querySelector('select[name="status"]');
-  if (statusSelect) {
-    statusSelect.addEventListener('change', function() {
-      searchForm.classList.add('loading');
-      searchForm.submit();
-    });
-  }
-
-  // Quick delivery person filter
-  const deliveryPersonSelect = document.querySelector('select[name="delivery_person_id"]');
-  if (deliveryPersonSelect) {
-    deliveryPersonSelect.addEventListener('change', function() {
-      searchForm.classList.add('loading');
-      searchForm.submit();
+  // Status / delivery person filters: searchable Select2, re-filter on change
+  if (searchForm && window.jQuery && jQuery.fn.select2) {
+    var submitFilters = function() { searchForm.classList.add('loading'); searchForm.submit(); };
+    jQuery('#invoiceStatusFilter').select2({
+      theme: 'bootstrap-5', width: '100%', minimumResultsForSearch: Infinity
+    }).on('select2:select', submitFilters);
+    jQuery('#invoiceDeliveryPersonFilter').select2({
+      theme: 'bootstrap-5', width: '100%', placeholder: 'All Delivery Persons'
+    }).on('select2:select', submitFilters);
+  } else if (searchForm) {
+    ['invoiceStatusFilter', 'invoiceDeliveryPersonFilter'].forEach(function(id) {
+      var el = document.getElementById(id);
+      if (el) el.addEventListener('change', function() { searchForm.classList.add('loading'); searchForm.submit(); });
     });
   }
 
@@ -2483,13 +2483,14 @@ function markSelectedAsPaid() {
 }
 
 // Initialize Select2 for customer search
-document.addEventListener('DOMContentLoaded', function() {
+(document.readyState === 'loading' ? function(fn) { document.addEventListener('DOMContentLoaded', fn); } : function(fn) { fn(); })(function() {
   // Initialize customer select2 if element exists
   const customerSelect = document.getElementById('customerSelect');
   if (customerSelect && typeof $ !== 'undefined' && $.fn.select2) {
     $(customerSelect).select2({
       placeholder: 'Search customers...',
       allowClear: true,
+      width: '100%',
       ajax: {
         url: '/admin/invoices/customers',
         dataType: 'json',
@@ -2515,12 +2516,11 @@ document.addEventListener('DOMContentLoaded', function() {
       theme: 'bootstrap-5'
     });
 
-    // Handle selection change
-    $(customerSelect).on('change', function() {
-      // Auto-submit form when customer is selected/cleared
+    // Auto-submit form when customer is selected/cleared
+    $(customerSelect).on('select2:select select2:clear', function() {
       $(this).closest('form').submit();
     });
-  } else {
+  } else if (customerSelect) {
     // Fallback: Load all customers if Select2 not available
     fetch('/admin/invoices/customers?term=')
       .then(response => response.json())

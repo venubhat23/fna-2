@@ -3,7 +3,7 @@ class Admin::SubscriptionsController < Admin::ApplicationController
   before_action :set_subscription, only: [:show, :edit, :update, :destroy, :toggle_status, :pause_subscription, :resume_subscription, :unassign_delivery_person, :assign_delivery_person, :delivery_schedule, :generate_tasks, :daily_tasks]
   before_action :check_sidebar_permission
 
-  LIST_STATE_PARAMS = %i[page status start_date end_date month customer_id delivery_person_id].freeze
+  LIST_STATE_PARAMS = %i[page status start_date end_date month customer_id delivery_person_id search].freeze
   PER_PAGE = 10
 
   # See lib/local_ttl_cache.rb - Rails.cache is Solid Cache here (same remote Postgres
@@ -34,9 +34,9 @@ class Admin::SubscriptionsController < Admin::ApplicationController
 
     # For filter options - cached, since this page does a full reload on every filter
     # change (status/month/customer/delivery person), and these lists rarely change.
-    @customers = LOCAL_CACHE.fetch('admin_subscriptions_filter_customers', 10.minutes) do
-      Customer.all.pluck(:first_name, :last_name, :id).map { |f, l, id| ["#{f} #{l}".strip, id] }
-    end
+    # Customers are searched via AJAX (Select2 -> search_customers); only the
+    # currently selected one is needed to pre-fill the dropdown.
+    @selected_customer = Customer.where(id: params[:customer_id]).pick(:first_name, :last_name, :id) if params[:customer_id].present?
     @products = LOCAL_CACHE.fetch('admin_subscriptions_filter_products', 10.minutes) do
       Product.where(product_type: 'milk').pluck(:name, :id)
     end
@@ -54,6 +54,17 @@ class Admin::SubscriptionsController < Admin::ApplicationController
       format.html
       format.json { render json: @subscriptions }
     end
+  end
+
+  # GET /admin/subscriptions/search_customers?q= - Select2 AJAX source for the customer filter
+  def search_customers
+    like = "%#{ActiveRecord::Base.sanitize_sql_like(params[:q].to_s.strip)}%"
+    results = Customer.where("CONCAT_WS(' ', first_name, last_name) ILIKE :t OR mobile ILIKE :t", t: like)
+                      .order(:first_name)
+                      .limit(20)
+                      .pluck(:first_name, :last_name, :mobile, :id)
+                      .map { |f, l, m, id| { id: id, text: ["#{f} #{l}".strip, m.presence].compact.join(' - ') } }
+    render json: { results: results }
   end
 
   # GET /admin/subscriptions/export(.csv|.pdf) - every subscription matching the index filters
@@ -83,7 +94,7 @@ class Admin::SubscriptionsController < Admin::ApplicationController
     render_table_export(
       title: 'Subscriptions',
       filename: 'subscriptions',
-      subtitle: export_filter_summary(status: 'Status', start_date: 'From', end_date: 'To',
+      subtitle: export_filter_summary(search: 'Search', status: 'Status', start_date: 'From', end_date: 'To',
                                       customer_id: 'Customer ID', delivery_person_id: 'Delivery Person ID')
                   .then { |s| month_label ? "#{s} · Month: #{month_label}" : s },
       headers: ['ID', 'Customer', 'Mobile', 'Product', 'Qty', 'Pattern', 'Time', 'Start', 'End',
@@ -1039,7 +1050,21 @@ class Admin::SubscriptionsController < Admin::ApplicationController
     filtered = filter_by_month(filtered)
     filtered = filter_by_customer(filtered)
     filtered = filter_by_delivery_person(filtered)
-    filtered
+    filter_by_search(filtered)
+  end
+
+  # Free-text search on customer name/mobile/email, product name or subscription ID.
+  # Callers already joins(:customer); product goes through a subquery.
+  def filter_by_search(subscriptions)
+    term = params[:search].to_s.strip
+    return subscriptions if term.blank?
+
+    like = "%#{ActiveRecord::Base.sanitize_sql_like(term)}%"
+    conditions = ["CONCAT_WS(' ', customers.first_name, customers.last_name) ILIKE :t",
+                  'customers.mobile ILIKE :t', 'customers.email ILIKE :t',
+                  'milk_subscriptions.product_id IN (SELECT id FROM products WHERE name ILIKE :t)']
+    conditions << 'milk_subscriptions.id = :id' if term.match?(/\A\d+\z/)
+    subscriptions.where(conditions.join(' OR '), t: like, id: term.to_i)
   end
 
   # Pending/assigned tasks of the filtered subscriptions. With a month and/or delivery

@@ -864,10 +864,22 @@ class Admin::InvoicesController < Admin::ApplicationController
     query = query.where(customer_id: params[:customer_id]) if params[:customer_id].present?
 
     if params[:search].present?
-      s = "%#{params[:search]}%"
+      s = "%#{ActiveRecord::Base.sanitize_sql_like(params[:search].to_s.strip)}%"
       query = query.joins(:customer)
-                   .where("bookings.invoice_number ILIKE ? OR bookings.booking_number ILIKE ? OR customers.first_name ILIKE ? OR customers.last_name ILIKE ?", s, s, s, s)
+                   .where("bookings.invoice_number ILIKE :s OR bookings.booking_number ILIKE :s OR
+                           CONCAT_WS(' ', customers.first_name, customers.last_name) ILIKE :s OR
+                           customers.email ILIKE :s OR customers.mobile ILIKE :s", s: s)
     end
+
+    # Same delivery person / date filters as regular invoices (apply_search_filters),
+    # so filtering doesn't leave every booking-only invoice in the list.
+    if params[:delivery_person_id].present? && params[:delivery_person_id] != 'all'
+      ids = filter_delivery_person_customer_ids
+      query = ids.any? ? query.where(customer_id: ids) : query.none
+    end
+    booking_date_sql = 'COALESCE(bookings.booking_date, bookings.created_at)::date'
+    query = query.where("#{booking_date_sql} >= ?", Date.parse(params[:date_from])) if params[:date_from].present?
+    query = query.where("#{booking_date_sql} <= ?", Date.parse(params[:date_to])) if params[:date_to].present?
 
     # Apply status filter, matching apply_search_filters' semantics for Invoice.
     # Booking#payment_status uses 'paid' where Invoice#payment_status uses 'fully_paid';
@@ -924,10 +936,23 @@ class Admin::InvoicesController < Admin::ApplicationController
     apply_search_filters_for_stats(base_query, 'booking_invoices')
   end
 
+  # Customers tied to the filtered delivery person through milk subscriptions or
+  # subscription templates. Memoized: the regular and booking-only scopes both need it.
+  def filter_delivery_person_customer_ids
+    @filter_delivery_person_customer_ids ||= begin
+      delivery_person_id = params[:delivery_person_id].to_i
+      ids = MilkSubscription.where(delivery_person_id: delivery_person_id).distinct.pluck(:customer_id)
+      if defined?(SubscriptionTemplate)
+        ids += SubscriptionTemplate.where(delivery_person_id: delivery_person_id).distinct.pluck(:customer_id)
+      end
+      ids.compact.uniq
+    end
+  end
+
   def apply_search_filters(base_query, table_name)
     # Apply search filters
     if params[:search].present?
-      search_term = "%#{params[:search]}%"
+      search_term = "%#{ActiveRecord::Base.sanitize_sql_like(params[:search].to_s.strip)}%"
       base_query = base_query.joins(:customer)
                             .where("#{table_name}.invoice_number ILIKE ? OR
                                     customers.first_name ILIKE ? OR
@@ -946,25 +971,7 @@ class Admin::InvoicesController < Admin::ApplicationController
 
     # Apply delivery person filter based on milk subscriptions
     if params[:delivery_person_id].present? && params[:delivery_person_id] != 'all'
-      delivery_person_id = params[:delivery_person_id].to_i
-
-      # Get customers associated with this delivery person through milk subscriptions
-      customer_ids_from_subscriptions = MilkSubscription.where(delivery_person_id: delivery_person_id)
-                                                       .distinct
-                                                       .pluck(:customer_id)
-                                                       .compact
-
-      # Also get customers from subscription templates
-      customer_ids_from_templates = []
-      if defined?(SubscriptionTemplate)
-        customer_ids_from_templates = SubscriptionTemplate.where(delivery_person_id: delivery_person_id)
-                                                         .distinct
-                                                         .pluck(:customer_id)
-                                                         .compact
-      end
-
-      # Combine all customer IDs from subscriptions
-      all_customer_ids = (customer_ids_from_subscriptions + customer_ids_from_templates).uniq
+      all_customer_ids = filter_delivery_person_customer_ids
 
       if all_customer_ids.any?
         base_query = base_query.where(customer_id: all_customer_ids)
