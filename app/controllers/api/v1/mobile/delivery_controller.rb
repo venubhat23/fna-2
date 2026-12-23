@@ -9,13 +9,6 @@ module Api
         # A task counts as delivered once it is marked delivered/completed (same as admin delivery sales).
         DELIVERED_STATUSES = %w[delivered completed].freeze
 
-        # Preloaded for format_customer_images - otherwise each customer costs 3 attachment queries.
-        CUSTOMER_IMAGE_PRELOADS = [
-          { profile_image_attachment: :blob },
-          { house_image_attachment: :blob },
-          { personal_image_attachment: :blob }
-        ].freeze
-
         # GET /api/v1/mobile/delivery/tasks/today
         def tasks_today
           begin
@@ -41,6 +34,7 @@ module Api
             task = find_task(params[:id])
 
             if task
+              CustomerImagePreload.assign([task.customer])
               render json: {
                 success: true,
                 data: { task: format_task_details(task) }
@@ -121,7 +115,7 @@ module Api
         #   { "operation": "increase" }               -> +1   (optional "step": 0.5)
         #   { "operation": "decrease", "step": 0.5 }  -> -0.5 (must stay above 0)
         def update_task_quantity
-          task = MilkDeliveryTask.includes(:product, customer: CUSTOMER_IMAGE_PRELOADS)
+          task = MilkDeliveryTask.eager_load(:product, :customer)
                                  .find_by(id: params[:id], delivery_person_id: current_delivery_person_id)
           return render json: { success: false, message: "Task not found" }, status: :not_found unless task
 
@@ -153,6 +147,7 @@ module Api
           end
 
           task.update!(quantity: new_quantity)
+          CustomerImagePreload.assign([task.customer])
 
           render json: {
             success: true,
@@ -270,7 +265,8 @@ module Api
           date = parse_previous_day(params[:date])
           return render json: { success: false, message: "date must be a past date in YYYY-MM-DD format" }, status: :unprocessable_entity unless date
 
-          tasks = get_todays_tasks(date)
+          # Only statuses change here, so customers and images aren't needed.
+          tasks = get_todays_tasks(date, for_display: false)
           records = Array(tasks[:subscriptions]).map { |t| ['subscription', t] } +
                     Array(tasks[:bookings]).map { |b| ['order', b] }
 
@@ -289,6 +285,7 @@ module Api
           failed = []
           skipped = 0
           now = Time.current
+          pending_writes = []
 
           targets =
             if requested.present?
@@ -302,7 +299,7 @@ module Api
             end
 
           targets.each do |type, record|
-            if (error = apply_task_operation(record, 'complete', now))
+            if (error = apply_task_operation(record, 'complete', now, pending_writes))
               # "Complete all" re-run on a day that's partly done: already-completed isn't a failure.
               if error == "Already completed" && requested.blank?
                 skipped += 1
@@ -315,6 +312,7 @@ module Api
           rescue => e
             failed << { id: record.id, type: type, error: e.message }
           end
+          MilkDeliveryTask.save_changes_in_bulk(pending_writes)
 
           render json: {
             success: updated.any? || (failed.empty? && targets.any?),
@@ -362,12 +360,15 @@ module Api
           end
 
           entries = entries.uniq
-          subscription_tasks = MilkDeliveryTask.where(id: entries.reject { |_, t| t == 'order' }.map(&:first), delivery_person_id: current_delivery_person_id).index_by(&:id)
-          bookings = Booking.where(id: entries.reject { |_, t| t == 'subscription' }.map(&:first), delivery_person_id: current_delivery_person_id).index_by(&:id)
+          subscription_tasks = MilkDeliveryTask.where(id: entries.reject { |_, t| t == 'order' }.map(&:first), delivery_person_id: current_delivery_person_id).load_async
+          bookings = Booking.where(id: entries.reject { |_, t| t == 'subscription' }.map(&:first), delivery_person_id: current_delivery_person_id)
+                            .preload(booking_items: :product).index_by(&:id)
+          subscription_tasks = subscription_tasks.index_by(&:id)
 
           updated = []
           failed = []
           now = Time.current
+          pending_writes = []
 
           entries.each do |id, requested_type|
             record =
@@ -382,7 +383,7 @@ module Api
             end
 
             type = record.is_a?(Booking) ? 'order' : 'subscription'
-            if (error = apply_task_operation(record, operation, now))
+            if (error = apply_task_operation(record, operation, now, pending_writes))
               failed << { id: id, type: type, error: error }
             else
               updated << { id: id, type: type, status: record.is_a?(Booking) ? map_booking_status(record.status) : record.status }
@@ -390,6 +391,7 @@ module Api
           rescue => e
             failed << { id: id, error: e.message }
           end
+          MilkDeliveryTask.save_changes_in_bulk(pending_writes)
 
           verb = operation == 'complete' ? 'completed' : 'deleted'
           render json: {
@@ -415,11 +417,9 @@ module Api
           tasks = tasks.where(delivery_date: month_start..month_start.end_of_month) if month_start
           customer_ids = MilkSubscription.where(id: tasks.select(:subscription_id)).distinct.pluck(:customer_id)
 
-          customers = Customer.where(id: customer_ids)
-                              .with_attached_profile_image
-                              .with_attached_personal_image
-                              .with_attached_house_image
-                              .order(:row_number, :first_name, :last_name).to_a
+          images = CustomerImagePreload.scope(customer_ids).load_async
+          customers = Customer.where(id: customer_ids).order(:row_number, :first_name, :last_name).to_a
+          CustomerImagePreload.assign(customers, images)
 
           render json: {
             success: true,
@@ -571,6 +571,8 @@ module Api
         def get_customer_images
           customer = Customer.find_by(id: params[:id])
           return render json: { success: false, message: "Customer not found" }, status: :not_found unless customer
+
+          CustomerImagePreload.assign([customer])
 
           render json: {
             success: true,
@@ -814,8 +816,10 @@ module Api
 
         private
 
-        # Returns an error string, or nil on success.
-        def apply_task_operation(record, operation, now)
+        # Returns an error string, or nil on success. Bookings are saved right away (their
+        # callbacks move stock and invoices); subscription tasks are only validated and added
+        # to pending_writes, for MilkDeliveryTask.save_changes_in_bulk to write together after the loop.
+        def apply_task_operation(record, operation, now, pending_writes)
           if record.is_a?(Booking)
             return "Task is cancelled" if record.status == 'cancelled'
             if operation == 'complete'
@@ -829,13 +833,20 @@ module Api
             return "Task is cancelled" if record.status == 'cancelled'
             if operation == 'complete'
               return "Already completed" if DELIVERED_STATUSES.include?(record.status)
-              record.update!(status: 'completed', completed_at: now)
+              stage_task_update(record, pending_writes, status: 'completed', completed_at: now)
             else
               return "Cannot delete a delivered task" if DELIVERED_STATUSES.include?(record.status)
-              record.update!(status: 'cancelled')
+              stage_task_update(record, pending_writes, status: 'cancelled')
             end
           end
           nil
+        end
+
+        # The validation half of record.update!(attributes): raises the same error when invalid.
+        def stage_task_update(record, pending_writes, attributes)
+          record.assign_attributes(attributes)
+          record.validate!
+          pending_writes << record
         end
 
         def parse_customer_month(value)
@@ -899,14 +910,15 @@ module Api
           start...(start + 1.day)
         end
 
-        def get_todays_tasks(date = Date.current)
+        # for_display also loads customers and their images; booking items and products are
+        # always loaded because saving a booking recalculates its totals from them.
+        def get_todays_tasks(date = Date.current, for_display: true)
           # Both main queries are started with load_async up front so their round trips
           # to the remote DB overlap; each is then materialized inside its own rescue.
           bookings_relation = if defined?(Booking) && Booking.column_names.include?('delivery_person_id')
             Booking.where(delivery_person_id: current_delivery_person_id)
                    .where(created_at: utc_day_range(date))
                    .where.not(status: 'cancelled')
-                   .includes(customer: CUSTOMER_IMAGE_PRELOADS, booking_items: :product)
                    .load_async
           end
           # Also get subscription deliveries for today (including completed ones)
@@ -914,7 +926,7 @@ module Api
             MilkDeliveryTask.where(
               delivery_person_id: current_delivery_person_id,
               delivery_date: date
-            ).where.not(status: %w[cancelled paused]).includes(:product, customer: CUSTOMER_IMAGE_PRELOADS).load_async
+            ).where.not(status: %w[cancelled paused]).load_async
           end
 
           # Get all bookings/orders assigned to current delivery person for today
@@ -932,8 +944,48 @@ module Api
             subscription_tasks = []
           end
 
+          preload_task_details(bookings, subscription_tasks, for_display: for_display)
+
           # Combine both types of tasks
           { bookings: bookings, subscriptions: subscription_tasks }
+        end
+
+        # Fills the customer / image / item / product associations of both lists. Loading them
+        # with .includes on each list ran up to 14 queries one after another; here every table
+        # is read once for both lists, and all of them at the same time.
+        def preload_task_details(bookings, subscription_tasks, for_display:)
+          return if bookings.empty? && subscription_tasks.empty?
+
+          items = BookingItem.where(booking_id: bookings.map(&:id)).load_async if bookings.any?
+          if for_display
+            customer_ids = (bookings + subscription_tasks).filter_map(&:customer_id).uniq
+            images = CustomerImagePreload.scope(customer_ids).load_async
+            customers = Customer.where(id: customer_ids).load_async
+          end
+
+          products = Product.where(id: subscription_tasks.map(&:product_id).uniq)
+          if items
+            # Not items.select(...): chaining off a load_async relation cancels its query.
+            item_product_ids = BookingItem.where(booking_id: bookings.map(&:id)).select(:product_id)
+            products = products.or(Product.where(id: item_product_ids))
+          end
+          products_by_id = products.index_by(&:id)
+
+          if for_display
+            CustomerImagePreload.assign(customers.to_a, images)
+            customers_by_id = customers.index_by(&:id)
+            (bookings + subscription_tasks).each do |record|
+              record.association(:customer).target = customers_by_id[record.customer_id]
+            end
+          end
+          subscription_tasks.each { |task| task.association(:product).target = products_by_id[task.product_id] }
+
+          items_by_booking = items.to_a.group_by(&:booking_id)
+          bookings.each do |booking|
+            booking_items = items_by_booking.fetch(booking.id, [])
+            booking_items.each { |item| item.association(:product).target = products_by_id[item.product_id] }
+            booking.association(:booking_items).target = booking_items
+          end
         end
 
         def task_summary(tasks)
@@ -1068,12 +1120,11 @@ module Api
         end
 
         def find_task(task_id)
-          # First try to find in bookings
-          booking = Booking.find_by(id: task_id)
-          return booking if booking
-
-          # Then try subscription tasks
-          MilkDeliveryTask.find_by(id: task_id)
+          # A booking wins over a subscription task with the same id. Both are looked up at
+          # once, with what the callers read next, so this is a single wait on the DB.
+          booking = Booking.where(id: task_id).preload(:customer, booking_items: :product).load_async
+          task = MilkDeliveryTask.eager_load(:customer, :product).where(id: task_id).first
+          booking.first || task
         end
 
         def format_task_details(task)
@@ -1200,8 +1251,9 @@ module Api
           failed_ids = []
           errors = []
 
-          bookings_by_id = Booking.where(id: delivery_ids).index_by(&:id)
+          bookings_by_id = Booking.where(id: delivery_ids).preload(booking_items: :product).index_by(&:id)
           remaining_ids = delivery_ids - bookings_by_id.keys
+          pending_writes = []
           tasks_by_id = MilkDeliveryTask.where(id: remaining_ids).index_by(&:id)
 
           delivery_ids.each do |id|
@@ -1220,7 +1272,7 @@ module Api
                   failed_ids << id
                   errors << { id: id, error: "Already completed" }
                 else
-                  task.update!(
+                  stage_task_update(task, pending_writes,
                     status: 'completed',
                     completed_at: completed_at,
                     delivery_person_id: delivery_person_id
@@ -1243,6 +1295,7 @@ module Api
               errors << { id: id, error: e.message }
             end
           end
+          MilkDeliveryTask.save_changes_in_bulk(pending_writes)
 
           {
             updated_count: updated_ids.count,
@@ -1259,7 +1312,7 @@ module Api
           delivered_count = 0
           failed_delivery_count = 0
 
-          bookings_by_id = Booking.where(id: updates.map { |u| u[:booking_id] }).index_by(&:id)
+          bookings_by_id = Booking.where(id: updates.map { |u| u[:booking_id] }).preload(booking_items: :product).index_by(&:id)
 
           updates.each do |update|
             booking_id = update[:booking_id]

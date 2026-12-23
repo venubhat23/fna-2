@@ -1108,14 +1108,11 @@ class Admin::SubscriptionsController < Admin::ApplicationController
 
     MilkDeliveryTask.transaction do
       # Update ALL delivery tasks for this subscription
-      all_tasks.find_each do |task|
-        if new_delivery_person_id.present?
-          task.update!(delivery_person_id: new_delivery_person_id)
-        else
-          task.update!(delivery_person_id: nil)
-        end
-        updated_tasks_count += 1
-      end
+      # (one UPDATE; rows already on that delivery person are left alone)
+      person_id = new_delivery_person_id.presence
+      updated_tasks_count = all_tasks.count
+      changing = person_id ? all_tasks.where.not(delivery_person_id: person_id).or(all_tasks.where(delivery_person_id: nil)) : all_tasks.where.not(delivery_person_id: nil)
+      changing.update_all(delivery_person_id: person_id, updated_at: Time.current)
 
       # Update CustomerFormat records for this customer and product combination
       if defined?(CustomerFormat)

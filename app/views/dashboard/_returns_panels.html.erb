@@ -5,18 +5,19 @@
     conn = ActiveRecord::Base.connection
     if conn.data_source_exists?('credit_notes') && conn.data_source_exists?('debit_notes')
       month_start = Date.current.beginning_of_month
-      {
-        cn_amount: CreditNote.sum(:total_amount).to_f,
-        cn_month: CreditNote.where('credit_date >= ?', month_start).sum(:total_amount).to_f,
-        cn_count: CreditNote.count,
-        cn_units: CreditNoteItem.sum(:quantity).to_f,
-        cn_recent: CreditNote.includes(:booking, :customer, credit_note_items: [:product, :product_variant]).recent.limit(5).to_a,
-        dn_amount: DebitNote.sum(:total_amount).to_f,
-        dn_month: DebitNote.where('debit_date >= ?', month_start).sum(:total_amount).to_f,
-        dn_count: DebitNote.count,
-        dn_units: DebitNoteItem.sum(:quantity).to_f,
-        dn_recent: DebitNote.includes(:vendor, :vendor_purchase, debit_note_items: [:product, :product_variant]).recent.limit(5).to_a
-      }
+      cn_recent = CreditNote.includes(:booking, :customer, credit_note_items: [:product, :product_variant]).recent.limit(5).load_async
+      dn_recent = DebitNote.includes(:vendor, :vendor_purchase, debit_note_items: [:product, :product_variant]).recent.limit(5).load_async
+      totals = BatchAggregate.call(
+        cn_amount: [CreditNote.all, :sum, :total_amount],
+        cn_month: [CreditNote.where('credit_date >= ?', month_start), :sum, :total_amount],
+        cn_count: [CreditNote.all, :count],
+        cn_units: [CreditNoteItem.all, :sum, :quantity],
+        dn_amount: [DebitNote.all, :sum, :total_amount],
+        dn_month: [DebitNote.where('debit_date >= ?', month_start), :sum, :total_amount],
+        dn_count: [DebitNote.all, :count],
+        dn_units: [DebitNoteItem.all, :sum, :quantity]
+      )
+      totals.merge(cn_recent: cn_recent.to_a, dn_recent: dn_recent.to_a)
     end
   rescue StandardError => e
     Rails.logger.warn("[dashboard] returns panel skipped: #{e.class}: #{e.message}")

@@ -32,23 +32,31 @@ class Admin::DeliveryPeopleController < Admin::ApplicationController
 
     # Handle pagination if Kaminari is available
     if @delivery_people.respond_to?(:page)
+      filtered = @delivery_people
       @delivery_people = @delivery_people.page(params[:page]).per(20)
     end
+    # Independent queries, started together so their round trips overlap.
+    @delivery_people = @delivery_people.load_async
+    vehicle_types_count = DeliveryPerson.group(:vehicle_type).async_count
+    cities = DeliveryPerson.distinct.async_pluck(:city)
 
     # Statistics for cards
     people_counts = BatchCount.call(
       total: DeliveryPerson.all,
       active: DeliveryPerson.active,
-      inactive: DeliveryPerson.inactive
+      inactive: DeliveryPerson.inactive,
+      filtered: filtered || @delivery_people
     )
     @total_delivery_people = people_counts[:total]
     @active_delivery_people = people_counts[:active]
     @inactive_delivery_people = people_counts[:inactive]
-    @vehicle_types_count = DeliveryPerson.group(:vehicle_type).count
-    @total_filtered_count = @delivery_people.respond_to?(:total_count) ? @delivery_people.total_count : @delivery_people.count
+    @vehicle_types_count = vehicle_types_count.value
+    @total_filtered_count = people_counts[:filtered]
+    # Kaminari would run its own COUNT for the page links.
+    @delivery_people.instance_variable_set(:@total_count, @total_filtered_count)
 
     # Get unique cities for filter
-    @cities = DeliveryPerson.distinct.pluck(:city).compact.sort
+    @cities = cities.value.compact.sort
   end
 
   def show

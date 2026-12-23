@@ -46,7 +46,8 @@ class Booking < ApplicationRecord
   }, prefix: true
 
   # Validations
-  validates :booking_number, presence: true, uniqueness: true
+  # Checked only when the number is new or changed, not on every status update.
+  validates :booking_number, presence: true, uniqueness: { if: :will_save_change_to_booking_number? }
   validates :total_amount, numericality: { greater_than_or_equal_to: 0 }, allow_nil: true
 
   before_validation :generate_booking_number, on: :create
@@ -130,6 +131,7 @@ class Booking < ApplicationRecord
     items_total = 0
     total_gst = 0
 
+    preload_item_products
     booking_items.each do |item|
       if item.quantity.present? && item.price.present?
         quantity = item.quantity
@@ -490,6 +492,14 @@ class Booking < ApplicationRecord
   end
 
   private
+
+  # One query for all items' products instead of one per item.
+  def preload_item_products
+    items = booking_items.reject { |item| item.product_id.nil? || item.association(:product).loaded? }
+    return if items.size < 2
+
+    ActiveRecord::Associations::Preloader.new(records: items, associations: :product).call
+  end
 
   def ensure_total_amount_present
     if total_amount.blank? || total_amount <= 0

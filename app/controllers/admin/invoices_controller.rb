@@ -1513,20 +1513,10 @@ class Admin::InvoicesController < Admin::ApplicationController
     if invoice.save
       # Mark delivery tasks as invoiced if applicable
       if defined?(MilkDeliveryTask)
-        invoice_items_data.each do |item_data|
-          # Handle both single tasks and grouped tasks
-          tasks_to_mark = if item_data[:delivery_tasks]
-                           item_data[:delivery_tasks]
-                         elsif item_data[:delivery_task]
-                           [item_data[:delivery_task]]
-                         else
-                           []
-                         end
-
-          tasks_to_mark.each do |task|
-            task.update(invoiced: true, invoiced_at: Time.current) if task
-          end
-        end
+        # Handle both single tasks and grouped tasks
+        tasks_to_mark = invoice_items_data.flat_map { |item_data| (item_data[:delivery_tasks] || [item_data[:delivery_task]]).to_a }.compact
+        tasks_to_mark.each { |task| task.assign_attributes(invoiced: true, invoiced_at: Time.current) }
+        MilkDeliveryTask.save_changes_in_bulk(tasks_to_mark.select(&:valid?))
       end
 
       # Mark bookings as invoiced (avoid duplicates)

@@ -110,13 +110,14 @@ class Admin::MilkDeliveryTasksController < Admin::ApplicationController
     updated_count = 0
     failed_tasks = []
 
-    tasks.each do |task|
-      if task.update(update_params)
-        updated_count += 1
-      else
-        failed_tasks << { id: task.id, errors: task.errors.full_messages }
-      end
+    valid_tasks = tasks.select do |task|
+      task.assign_attributes(update_params)
+      next true if task.valid?
+      failed_tasks << { id: task.id, errors: task.errors.full_messages }
+      false
     end
+    MilkDeliveryTask.save_changes_in_bulk(valid_tasks)
+    updated_count = valid_tasks.size
 
     if failed_tasks.empty?
       render json: {

@@ -18,6 +18,15 @@ class MilkDeliveryTask < ApplicationRecord
   scope :uninvoiced, -> { where(invoiced: false) }
   scope :invoiced, -> { where(invoiced: true) }
 
+  # Writes the unsaved changes of many already-validated tasks with one UPDATE per distinct
+  # set of changes (normally just one) instead of a transaction per task. Skips callbacks -
+  # this model has none; add one and these writes need another look.
+  def self.save_changes_in_bulk(tasks)
+    tasks.select(&:changed?)
+         .group_by { |task| task.changed.index_with { |name| task.public_send(name) } }
+         .each { |changes, group| where(id: group.map(&:id)).update_all(changes.merge('updated_at' => Time.current)) }
+  end
+
   def mark_as_completed!
     update!(
       status: 'completed',

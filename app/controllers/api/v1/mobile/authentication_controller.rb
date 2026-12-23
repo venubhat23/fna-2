@@ -16,23 +16,18 @@ class Api::V1::Mobile::AuthenticationController < Api::V1::BaseController
 
     # Check if it's a user login (including customers, agents, admin)
     # Support login with both email and mobile number
-    user = User.find_by(email: login_field)
-
-    # If not found by email and login_field looks like a mobile number, try mobile search with formatting
-    unless user
-      user = find_by_mobile_variants(User, login_field)
-    end
+    # The customer and delivery person lookups run at the same time, for logins that
+    # turn out not to be a User.
+    customer_matches = login_candidates(Customer, login_field).load_async
+    delivery_person_matches = login_candidates(DeliveryPerson, login_field, raw_mobile: true).load_async
+    user = pick_login_match(login_candidates(User, login_field), login_field)
     if user && user.valid_password?(password) && user.status
 
       if user.customer?
         # Customer login - find associated customer record
-        customer = Customer.find_by(email: user.email)
-        unless customer
-          customer = find_by_mobile_variants(Customer, user.mobile)
-        end
+        customer = find_by_email_or_mobile(Customer, user.email, user.mobile)
         if customer
           token = generate_token(user, 'customer', customer_id: customer.id)
-          portfolio_stats = get_customer_portfolio_stats(customer)
 
           json_response({
             success: true,
@@ -45,9 +40,9 @@ class Api::V1::Mobile::AuthenticationController < Api::V1::BaseController
               email: user.email,
               mobile: user.mobile,
               portfolio_summary: {
-                total_policies: portfolio_stats[:total_policies],
-                upcoming_installments: portfolio_stats[:upcoming_installments],
-                renewal_policies: portfolio_stats[:renewal_policies]
+                total_policies: nil,
+                upcoming_installments: nil,
+                renewal_policies: nil
               }
             }
           })
@@ -73,14 +68,10 @@ class Api::V1::Mobile::AuthenticationController < Api::V1::BaseController
     end
 
     # Check direct Customer login
-    customer = Customer.find_by(email: login_field)
-    unless customer
-      customer = find_by_mobile_variants(Customer, login_field)
-    end
+    customer = pick_login_match(customer_matches, login_field)
 
     if customer && customer.authenticate(password) && customer.status
       token = generate_token(customer, 'customer')
-      portfolio_stats = get_customer_portfolio_stats(customer)
 
       json_response({
         success: true,
@@ -101,9 +92,9 @@ class Api::V1::Mobile::AuthenticationController < Api::V1::BaseController
             address: customer.address
           },
           portfolio_summary: {
-            total_policies: portfolio_stats[:total_policies],
-            upcoming_installments: portfolio_stats[:upcoming_installments],
-            renewal_policies: portfolio_stats[:renewal_policies]
+            total_policies: nil,
+            upcoming_installments: nil,
+            renewal_policies: nil
           }
         }
       })
@@ -111,15 +102,8 @@ class Api::V1::Mobile::AuthenticationController < Api::V1::BaseController
     end
 
     # Check DeliveryPerson login
-    delivery_person = DeliveryPerson.find_by(email: login_field)
-    unless delivery_person
-      # First try direct mobile search (for 12-digit numbers like 919190939300)
-      delivery_person = DeliveryPerson.find_by(mobile: login_field)
-
-      unless delivery_person
-        delivery_person = find_by_mobile_variants(DeliveryPerson, login_field)
-      end
-    end
+    # raw_mobile: the number exactly as typed is tried first (for 12-digit numbers like 919190939300)
+    delivery_person = pick_login_match(delivery_person_matches, login_field, raw_mobile: true)
     if delivery_person && delivery_person.authenticate(password) && delivery_person.status
       token = generate_token(delivery_person, 'delivery_person')
 
@@ -164,10 +148,7 @@ class Api::V1::Mobile::AuthenticationController < Api::V1::BaseController
     end
 
     # Check sub-agent login
-    sub_agent = SubAgent.find_by(email: login_field)
-    unless sub_agent
-      sub_agent = find_by_mobile_variants(SubAgent, login_field)
-    end
+    sub_agent = pick_login_match(login_candidates(SubAgent, login_field), login_field)
     if sub_agent && sub_agent.status == 'active'
       # For sub-agents, we also don't have password in current model
       token = generate_token(sub_agent, 'sub_agent')
@@ -615,59 +596,36 @@ class Api::V1::Mobile::AuthenticationController < Api::V1::BaseController
     end
   end
 
-  # Same candidate set as the old chain of `model.find_by(mobile: variant) || ...`
-  # calls, collapsed into a single round trip instead of up to 5.
-  def find_by_mobile_variants(model, raw_mobile)
-    formatted = format_mobile_number(raw_mobile)
-    return model.find_by(mobile: raw_mobile) unless formatted
+  # Every record a login (email or mobile) could refer to, in one query.
+  # pick_login_match then applies the order of preference.
+  def login_candidates(model, login, mobile: login, raw_mobile: false)
+    mobiles = mobile_variants(mobile)
+    mobiles |= [mobile.to_s] if raw_mobile
+    model.where(email: login.to_s).or(model.where(mobile: mobiles)).order(:id)
+  end
 
-    variants = [
+  # Email match first, then (raw_mobile) the number exactly as typed, then any accepted format.
+  def pick_login_match(records, login, raw_mobile: false)
+    records.find { |r| r.email == login.to_s } ||
+      (raw_mobile && records.find { |r| r.mobile == login.to_s }) ||
+      records.first
+  end
+
+  def find_by_email_or_mobile(model, email, mobile)
+    pick_login_match(login_candidates(model, email, mobile: mobile), email)
+  end
+
+  def mobile_variants(raw_mobile)
+    formatted = format_mobile_number(raw_mobile)
+    return [raw_mobile.to_s] unless formatted
+
+    [
       formatted,
       "+91#{formatted}",
       "+91 #{formatted}",
       "#{formatted[0..4]} #{formatted[5..9]}",
       "+91 #{formatted[0..4]} #{formatted[5..9]}"
     ]
-    model.where(mobile: variants).first
-  end
-
-  def get_customer_portfolio_stats(customer)
-    # This is an ecommerce application, so return ecommerce-related stats
-    begin
-      order_stats = customer.orders.pick(
-        Arel.sql("COUNT(*)"),
-        Arel.sql("SUM(CASE WHEN status NOT IN ('cancelled', 'returned') THEN total_amount ELSE 0 END)"),
-        Arel.sql("MAX(created_at)")
-      )
-      total_orders, total_spent, last_order_date = order_stats
-
-      booking_stats = customer.bookings.pick(Arel.sql("COUNT(*)"), Arel.sql("MAX(created_at)"))
-      total_bookings, last_booking_date = booking_stats
-
-      {
-        total_orders: total_orders,
-        total_bookings: total_bookings,
-        total_spent: total_spent.to_f,
-        member_since: customer.created_at,
-        recent_activity: {
-          last_order_date: last_order_date,
-          last_booking_date: last_booking_date
-        }
-      }
-    rescue => e
-      Rails.logger.error "Customer stats calculation error: #{e.message}"
-      # Return basic data if there's any error
-      {
-        total_orders: 0,
-        total_bookings: 0,
-        total_spent: 0.0,
-        member_since: customer.created_at,
-        recent_activity: {
-          last_order_date: nil,
-          last_booking_date: nil
-        }
-      }
-    end
   end
 
   # Assigned vs delivered for today, this week (Mon-Sun) and this month.
@@ -684,6 +642,13 @@ class Api::V1::Mobile::AuthenticationController < Api::V1::BaseController
 
     daily = Hash.new { |h, k| h[k] = { assigned: 0, delivered: 0 } }
 
+    # Started first so it overlaps with the bookings query.
+    task_rows = MilkDeliveryTask.where(delivery_person_id: delivery_person.id, delivery_date: from..to)
+                                .where.not(status: %w[cancelled paused])
+                                .group(:delivery_date)
+                                .async_pluck(:delivery_date, Arel.sql('COUNT(*)'),
+                                             Arel.sql("COUNT(*) FILTER (WHERE status IN ('delivered', 'completed'))"))
+
     Booking.where(delivery_person_id: delivery_person.id)
            .where.not(status: 'cancelled')
            .where(created_at: from.beginning_of_day..to.end_of_day)
@@ -695,15 +660,10 @@ class Api::V1::Mobile::AuthenticationController < Api::V1::BaseController
              daily[day][:delivered] += delivered
            end
 
-    MilkDeliveryTask.where(delivery_person_id: delivery_person.id, delivery_date: from..to)
-                    .where.not(status: %w[cancelled paused])
-                    .group(:delivery_date)
-                    .pluck(:delivery_date, Arel.sql('COUNT(*)'),
-                           Arel.sql("COUNT(*) FILTER (WHERE status IN ('delivered', 'completed'))"))
-                    .each do |day, assigned, delivered|
-                      daily[day][:assigned] += assigned
-                      daily[day][:delivered] += delivered
-                    end
+    task_rows.value.each do |day, assigned, delivered|
+      daily[day][:assigned] += assigned
+      daily[day][:delivered] += delivered
+    end
 
     sum_for = lambda do |range|
       cells = daily.select { |day, _| range.cover?(day) }.values

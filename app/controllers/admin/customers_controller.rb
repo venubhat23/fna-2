@@ -142,6 +142,9 @@ class Admin::CustomersController < Admin::ApplicationController
                                               .where.not(customer_id: nil)
                                               .select(:customer_id)
 
+    # All filters are applied, so the page rows can load while the stats run.
+    @customers = @customers.load_async
+
     # Calculate filtered stats (all six counts in one round trip)
     @stats = BatchCount.call(
       total_customers: stats_scope,
@@ -165,7 +168,7 @@ class Admin::CustomersController < Admin::ApplicationController
       .select(:id, :first_name, :middle_name, :last_name, :mobile, :created_at)
       .select("EXISTS (SELECT 1 FROM milk_subscriptions ms WHERE ms.customer_id = customers.id AND ms.status = 'active' AND ms.is_active = TRUE) AS subscribed")
       .reorder(created_at: :desc)
-      .to_a
+      .load_async
 
     @subscribed_customers_list, @not_subscribed_customers_list =
       @customer_filter_options.to_a.partition { |customer| customer.read_attribute(:subscribed) }

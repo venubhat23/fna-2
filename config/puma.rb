@@ -39,3 +39,10 @@ plugin :solid_queue if ENV["SOLID_QUEUE_IN_PUMA"]
 # Specify the PID file. Defaults to tmp/pids/server.pid in development.
 # In other environments, only set the PID file if requested.
 pidfile ENV["PIDFILE"] if ENV["PIDFILE"]
+
+# Open the DB connections before the first request needs them (see lib/connection_warmer.rb).
+if ENV["RAILS_ENV"] == "production"
+  after_booted do
+    ConnectionWarmer.start(connections: threads_count.to_i + Rails.application.config.active_record.global_executor_concurrency)
+  end
+end

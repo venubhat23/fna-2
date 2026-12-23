@@ -62,13 +62,12 @@ class GenerateFromCustomerFormat
         next
       end
 
-      missing_dates = wanted_dates.reject do |date|
-        MilkDeliveryTask.exists?(
-          customer_id: cf.customer_id,
-          product_id:  cf.product_id,
-          delivery_date: date
-        )
-      end
+      existing_dates = MilkDeliveryTask.where(
+        customer_id: cf.customer_id,
+        product_id:  cf.product_id,
+        delivery_date: wanted_dates
+      ).pluck(:delivery_date).to_set
+      missing_dates = wanted_dates.reject { |date| existing_dates.include?(date) }
 
       if missing_dates.empty?
         skipped_formats += 1

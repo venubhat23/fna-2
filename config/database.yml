@@ -3,6 +3,18 @@ default: &default
   encoding: unicode
   # + 4 for the async query executor threads (config.active_record.global_executor_concurrency)
   pool: <%= ENV.fetch("RAILS_MAX_THREADS") { 5 }.to_i + 4 %>
+  # Opening a connection to the remote DB is far slower than any query, and Rails closes
+  # idle ones after 5 minutes by default - so the next request paid for a new one. 0 = keep.
+  idle_timeout: 0
+  connect_timeout: 10
+  # Stop the TCP proxy in front of the DB from silently dropping idle connections, and
+  # notice quickly when one is dead.
+  keepalives: 1
+  keepalives_idle: 30
+  keepalives_interval: 10
+  keepalives_count: 3
+  tcp_user_timeout: 15000
+  gssencmode: disable
 
 development:
   primary: &primary_development

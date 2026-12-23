@@ -225,10 +225,12 @@ class MonthlyInvoiceGenerationService
 
   # Mark source items as invoiced
   def mark_items_as_invoiced(items)
+    delivery_tasks = items.select { |item| item[:source] == 'milk_delivery' }.map { |item| item[:model] }
+    delivery_tasks.each { |task| task.invoiced = true }
+    MilkDeliveryTask.save_changes_in_bulk(delivery_tasks.select(&:valid?))
+
     items.each do |item|
       case item[:source]
-      when 'milk_delivery'
-        item[:model].update(invoiced: true) if item[:model].respond_to?(:invoiced)
       when 'booking'
         # Mark booking as invoiced by creating invoice record if not exists
         unless Invoice.exists?(booking_id: item[:model].id)

@@ -2,7 +2,8 @@ class Admin::CustomerOrdersController < Admin::ApplicationController
   def index
     @month = params[:month].presence || Date.current.strftime('%Y-%m')
     @customers = Customer.all.order(:row_number, :first_name, :last_name)
-                          .includes(milk_subscriptions: :delivery_person)
+    # One small table read once: active people for the dropdowns, all of them for group headings.
+    all_delivery_people = DeliveryPerson.order(:first_name, :last_name).load_async
 
     # Subscription count per [delivery_person_id, customer_id] for the view.
     @subscription_counts = Hash.new(0)
@@ -18,10 +19,14 @@ class Admin::CustomerOrdersController < Admin::ApplicationController
       @month_label = month_start.strftime('%B %Y')
       month_sub_ids = MilkDeliveryTask.where(delivery_date: month_start..month_start.end_of_month)
                                       .select(:subscription_id)
-      customer_by_sub = MilkSubscription.where(id: month_sub_ids).pluck(:id, :customer_id).to_h
-      dp_ids_by_sub = MilkDeliveryTask.where(subscription_id: customer_by_sub.keys)
-                                      .where.not(delivery_person_id: nil)
-                                      .distinct.pluck(:subscription_id, :delivery_person_id)
+      month_subs = MilkSubscription.where(id: month_sub_ids)
+      # Independent of each other, so they are started together and overlap.
+      month_customers = @customers.where(id: month_subs.select(:customer_id)).load_async
+      dp_pairs = MilkDeliveryTask.where(subscription_id: month_subs.select(:id))
+                                 .where.not(delivery_person_id: nil)
+                                 .distinct.async_pluck(:subscription_id, :delivery_person_id)
+      customer_by_sub = month_subs.pluck(:id, :customer_id).to_h
+      dp_ids_by_sub = dp_pairs.value
                                       .group_by(&:first).transform_values { |pairs| pairs.map(&:last) }
 
       customer_by_sub.each do |sub_id, customer_id|
@@ -29,18 +34,19 @@ class Admin::CustomerOrdersController < Admin::ApplicationController
         dp_ids.each { |dp_id| @subscription_counts[[dp_id, customer_id]] += 1 }
       end
 
-      people_by_id = DeliveryPerson.where(id: @subscription_counts.keys.map(&:first).compact.uniq).index_by(&:id)
+      people_by_id = all_delivery_people.index_by(&:id)
       dp_ids_by_customer = @subscription_counts.keys.each_with_object(Hash.new { |h, k| h[k] = [] }) do |(dp_id, customer_id), h|
         h[customer_id] << dp_id
       end
 
       # Iterating @customers keeps its row_number/name ordering within each group.
       grouped = Hash.new { |h, k| h[k] = [] }
-      @customers.where(id: dp_ids_by_customer.keys).each do |customer|
-        dp_ids_by_customer[customer.id].each { |dp_id| grouped[dp_id && people_by_id[dp_id]] << customer }
+      month_customers.each do |customer|
+        dp_ids_by_customer.fetch(customer.id, []).each { |dp_id| grouped[dp_id && people_by_id[dp_id]] << customer }
       end
     else
       @month = 'all'
+      @customers = @customers.includes(milk_subscriptions: :delivery_person)
       grouped = @customers.group_by(&:assigned_delivery_person)
       sub_counts = MilkSubscription.group(:customer_id).count
       grouped.each do |delivery_person, customers|
@@ -53,7 +59,7 @@ class Admin::CustomerOrdersController < Admin::ApplicationController
 
     @delivery_groups = assigned_groups + [[nil, unassigned]]
 
-    @delivery_people = DeliveryPerson.where(status: true).order(:first_name, :last_name)
+    @delivery_people = all_delivery_people.select(&:status)
   end
 
   # Assigns (or clears) the delivery person for every subscription / task / format
@@ -84,7 +90,8 @@ class Admin::CustomerOrdersController < Admin::ApplicationController
 
   def update
     @customer = Customer.find(params[:id])
-    if @customer.update(row_number: params[:row_number].presence)
+    if Customer.update_row_numbers([[@customer.id, params[:row_number].presence]]) ||
+       @customer.update(row_number: params[:row_number].presence)
       render json: { success: true, message: 'Row number updated.' }
     else
       render json: { success: false, message: @customer.errors.full_messages.join(', ') }, status: :unprocessable_entity
@@ -94,6 +101,12 @@ class Admin::CustomerOrdersController < Admin::ApplicationController
   def bulk_update
     updates = params[:customers] || []
     errors = []
+
+    if Customer.update_row_numbers(updates.map { |item| [item[:id], item[:row_number].presence] })
+      return render json: { success: true, message: 'Row numbers updated successfully.' }
+    end
+
+    # Some customer has invalid or un-normalized data: save one by one to report which.
 
     ActiveRecord::Base.transaction do
       updates.each do |item|

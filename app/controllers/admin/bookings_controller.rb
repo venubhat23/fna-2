@@ -109,9 +109,11 @@ class Admin::BookingsController < Admin::ApplicationController
                        )
                        .group("products.id")
                        .order(:name)
+                       .load_async
 
     @customers = Customer.select(:id, :first_name, :middle_name, :last_name, :email, :mobile)
                         .order(:first_name, :last_name)
+                        .load_async
   end
 
   def create

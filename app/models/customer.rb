@@ -71,10 +71,13 @@ has_many :pending_amounts, dependent: :destroy
     end
   end
 
+  # Set by .update_row_numbers, which checks a whole batch with one query.
+  attr_accessor :uniqueness_prechecked
+
   # Validations
   validates :first_name, presence: true
-  validates :email, uniqueness: { allow_blank: true }, format: { with: URI::MailTo::EMAIL_REGEXP, allow_blank: true }
-  validates :mobile, presence: true, uniqueness: true
+  validates :email, uniqueness: { allow_blank: true, unless: :uniqueness_prechecked }, format: { with: URI::MailTo::EMAIL_REGEXP, allow_blank: true }
+  validates :mobile, presence: true, uniqueness: { unless: :uniqueness_prechecked }
   validate :valid_mobile_format
   validates :whatsapp_number, format: { with: /\A[+]?[\d\s\-\(\)]{7,15}\z/ }, allow_blank: true
   validates :longitude, numericality: { greater_than_or_equal_to: -180, less_than_or_equal_to: 180 }, allow_blank: true
@@ -104,6 +107,55 @@ has_many :pending_amounts, dependent: :destroy
     using: {
       tsearch: { prefix: true, any_word: true }
     }
+
+  # Sets row_number on many customers with one SELECT, one uniqueness check and one
+  # UPDATE. Takes [[id, row_number], ...]; unknown ids are skipped and the last value
+  # wins for a repeated id.
+  #
+  # Returns false, with nothing written, when any customer would fail validation or needs
+  # more than row_number saved (e.g. an un-normalized mobile). Callers then save one by
+  # one, which gives the usual errors.
+  def self.update_row_numbers(pairs)
+    customers = where(id: pairs.map(&:first).uniq).index_by(&:id)
+    id_type = type_for_attribute(:id)
+    pairs.each do |id, row_number|
+      customer = customers[id_type.cast(id)]
+      customer.row_number = row_number if customer
+    end
+    records = customers.values
+    return true if records.empty?
+
+    records.each { |customer| customer.uniqueness_prechecked = true }
+    return false unless records.all?(&:valid?)
+    return false unless records.all? { |customer| (customer.changed - ['row_number']).empty? }
+    return false if contact_details_shared?(records)
+
+    changed = records.select(&:changed?)
+    return true if changed.empty?
+
+    values = changed.map { |c| "(#{c.id}, #{c.row_number ? Integer(c.row_number) : 'NULL'}::integer)" }.join(', ')
+    connection.update(
+      sanitize_sql_array(["UPDATE customers SET row_number = v.row_number, updated_at = ? " \
+                          "FROM (VALUES #{values}) AS v(id, row_number) WHERE customers.id = v.id", Time.current]),
+      'Customer Bulk Row Number Update'
+    )
+    true
+  end
+
+  # True when another customer has the same mobile or email as any of these.
+  def self.contact_details_shared?(records)
+    where(mobile: records.map(&:mobile))
+      .or(where(email: records.filter_map(&:email)))
+      .pluck(:id, :mobile, :email)
+      .then do |rows|
+        mobiles = rows.group_by { |row| row[1] }
+        emails = rows.group_by { |row| row[2] }
+        records.any? do |c|
+          [mobiles[c.mobile], (emails[c.email] if c.email)].compact.flatten(1).any? { |row| row[0] != c.id }
+        end
+      end
+  end
+  private_class_method :contact_details_shared?
 
   # Instance methods
   def full_name
@@ -149,10 +201,6 @@ has_many :pending_amounts, dependent: :destroy
     # Shuffle to randomize position
     password.chars.shuffle.join
   end
-
-
-  # Cache busting callback
-  after_update :bust_cache
 
   def calculate_age
     # Skip age calculation since birth_date and age columns don't exist
@@ -216,11 +264,6 @@ has_many :pending_amounts, dependent: :destroy
     if password.present?
       self.auto_generated_password = password
     end
-  end
-
-  def bust_cache
-    Rails.cache.delete("customer_#{id}_full_name")
-    Rails.cache.delete("customer_#{id}_display_name")
   end
 
   def normalize_blank_values
