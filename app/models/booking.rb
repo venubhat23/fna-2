@@ -383,6 +383,35 @@ class Booking < ApplicationRecord
     @associated_invoice = invoice_item&.invoice
   end
 
+  # Batch version of #associated_invoice: same two-step lookup (by invoice_number, then by
+  # booking number in an invoice item's description), but at most 3 queries for a whole page
+  # of bookings instead of up to 3 per booking.
+  def self.preload_associated_invoices(bookings)
+    bookings = bookings.to_a
+    return if bookings.empty?
+
+    invoice_numbers = bookings.filter_map { |b| b.invoice_number.presence }.uniq
+    by_number = invoice_numbers.any? ? Invoice.where(invoice_number: invoice_numbers).index_by(&:invoice_number) : {}
+
+    matched, unmatched = bookings.partition { |b| by_number.key?(b.invoice_number) }
+    matched.each { |b| b.instance_variable_set(:@associated_invoice, by_number[b.invoice_number]) }
+
+    numbers = unmatched.filter_map { |b| b.booking_number.presence }.uniq
+    by_booking_number = {}
+    if numbers.any?
+      like_clauses = Array.new(numbers.size, 'invoice_items.description LIKE ?').join(' OR ')
+      # preload(:invoice): joins alone would load each item's invoice with its own query.
+      InvoiceItem.joins(:invoice).preload(:invoice)
+                 .where(like_clauses, *numbers.map { |n| "%#{n}%" })
+                 .order(:id)
+                 .each do |item|
+        numbers.each { |n| by_booking_number[n] ||= item.invoice if item.description.include?(n) }
+      end
+    end
+
+    unmatched.each { |b| b.instance_variable_set(:@associated_invoice, by_booking_number[b.booking_number]) }
+  end
+
   # Check if this booking has an associated invoice (either BookingInvoice or regular Invoice)
   # associated_invoice is checked first since it's memoized (often pre-populated by the
   # controller's batch preload), avoiding a booking_invoices query per row when unnecessary.

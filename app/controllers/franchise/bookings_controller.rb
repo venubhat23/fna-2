@@ -32,6 +32,7 @@ class Franchise::BookingsController < Franchise::BaseController
 
     # Paginate the filtered results
     @bookings = @bookings.page(params[:page]).per(@per_page)
+    Booking.preload_associated_invoices(@bookings)
 
     # Use all_bookings for statistics cards to show complete picture
     @bookings_for_stats = @all_bookings

@@ -38,16 +38,9 @@ class Admin::BookingsController < Admin::ApplicationController
       scope = scope.where(booked_by: params[:booked_by])
     end
 
-    # Pre-compute stats with a single GROUP BY — replaces 6 separate COUNT queries
-    stats_counts = scope.group(:status).count
-    @booking_stats = {
-      draft: stats_counts['draft'].to_i,
-      pending: stats_counts['ordered_and_delivery_pending'].to_i,
-      processing: stats_counts.values_at('confirmed', 'processing', 'packed').compact.sum,
-      shipped: stats_counts.values_at('shipped', 'out_for_delivery').compact.sum,
-      completed: stats_counts['completed'].to_i,
-      issues: stats_counts.values_at('cancelled', 'returned').compact.sum
-    }
+    # Pre-compute stats with a single GROUP BY — replaces 6 separate COUNT queries.
+    # Async: it runs while the page of bookings is being fetched below.
+    stats_promise = scope.group(:status).async_count
 
     @bookings = scope.recent
     if params[:status].present? && params[:status].strip != ''
@@ -70,10 +63,27 @@ class Admin::BookingsController < Admin::ApplicationController
     # then fetch the joined data for those ids) rather than letting LIMIT clip mid-join.
     @bookings = @bookings.eager_load(:customer, { user: :franchise }, :delivery_person, :booking_invoices, :store)
                          .page(params[:page]).per(@per_page)
+    @bookings.load
 
-    # Batch-preload associated_invoice for the bookings on this page, replacing what would
-    # otherwise be 1-2 queries per row (has_invoice?/invoice_link_path/display_invoice_number).
-    preload_associated_invoices(@bookings)
+    stats_counts = stats_promise.value
+    @booking_stats = {
+      draft: stats_counts['draft'].to_i,
+      pending: stats_counts['ordered_and_delivery_pending'].to_i,
+      processing: stats_counts.values_at('confirmed', 'processing', 'packed').compact.sum,
+      shipped: stats_counts.values_at('shipped', 'out_for_delivery').compact.sum,
+      completed: stats_counts['completed'].to_i,
+      issues: stats_counts.values_at('cancelled', 'returned').compact.sum
+    }
+
+    # The pagination total is already in the status counts, so hand it to Kaminari
+    # (it memoizes in @total_count) instead of letting it run its own joined COUNT.
+    total = params[:status].present? && params[:status].strip != '' ? stats_counts[params[:status]].to_i : stats_counts.values.sum
+    @bookings.instance_variable_set(:@total_count, total)
+
+    # Resolve invoices, and the share links the WhatsApp buttons need, for the whole page
+    # at once instead of several queries per row.
+    Booking.preload_associated_invoices(@bookings)
+    Invoice.ensure_share_tokens(@bookings.map(&:associated_invoice))
 
     # Load customers for filter dropdown - cached, since this page does a full reload on
     # every filter change and loaded the entire customers table uncached on every request.
@@ -622,38 +632,6 @@ class Admin::BookingsController < Admin::ApplicationController
 
   def set_booking
     @booking = Booking.find(params[:id])
-  end
-
-  # Batch version of Booking#associated_invoice — mirrors its two-step lookup
-  # (by invoice_number, then by booking_number LIKE match) but resolves it for
-  # a whole page of bookings in 2 queries instead of up to 2 queries per booking.
-  def preload_associated_invoices(bookings)
-    bookings = bookings.to_a
-    return if bookings.empty?
-
-    invoice_numbers = bookings.filter_map(&:invoice_number)
-    invoices_by_number = invoice_numbers.any? ? Invoice.where(invoice_number: invoice_numbers).index_by(&:invoice_number) : {}
-
-    bookings.each do |b|
-      found = invoices_by_number[b.invoice_number]
-      b.instance_variable_set(:@associated_invoice, found) if found
-    end
-
-    unmatched = bookings.reject { |b| b.instance_variable_defined?(:@associated_invoice) }
-    return if unmatched.empty?
-
-    numbers = unmatched.map(&:booking_number)
-    like_clauses = numbers.map { "invoice_items.description LIKE ?" }.join(" OR ")
-    matched_items = InvoiceItem.joins(:invoice).where(like_clauses, *numbers.map { |n| "%#{n}%" })
-
-    invoice_by_booking_number = {}
-    matched_items.each do |item|
-      numbers.each { |bn| invoice_by_booking_number[bn] ||= item.invoice if item.description.include?(bn) }
-    end
-
-    unmatched.each do |b|
-      b.instance_variable_set(:@associated_invoice, invoice_by_booking_number[b.booking_number])
-    end
   end
 
   # Build transition data from form parameters

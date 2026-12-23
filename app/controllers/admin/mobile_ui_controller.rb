@@ -52,6 +52,8 @@ class Admin::MobileUiController < ActionController::Base
 
     @total = @bookings.count
     @bookings = @bookings.page(params[:page]).per(15)
+    Booking.preload_associated_invoices(@bookings)
+    Invoice.ensure_share_tokens(@bookings.map(&:associated_invoice))
   end
 
   # ── New Booking ───────────────────────────────────────────────────────────

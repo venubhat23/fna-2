@@ -21,7 +21,10 @@ class Admin::CategoriesController < Admin::ApplicationController
   end
 
   def show
+    # cached_stock is what Product#total_batch_stock reads; without it every row sums its own batches.
     @products = @category.products.includes(:category).recent.limit(10)
+                         .select("products.*, (SELECT COALESCE(SUM(sb.quantity_remaining), 0) FROM stock_batches sb " \
+                                 "WHERE sb.product_id = products.id AND sb.status = 'active' AND sb.quantity_remaining > 0) AS cached_stock")
   end
 
   def new

@@ -76,6 +76,30 @@ class Invoice < ApplicationRecord
     save!
   end
 
+  # Gives every invoice in the list that has no share token one, in a single statement.
+  # List pages need the links for a whole page of invoices, and generate_share_token! costs
+  # a transaction of several round trips each. Writes only the token. A token another
+  # request saved in the meantime is kept, and is the one read back.
+  def self.ensure_share_tokens(invoices)
+    missing = invoices.compact.select { |inv| inv.persisted? && inv.share_token.blank? }
+    return if missing.empty?
+
+    values = missing.map(&:id).uniq.map { |id| sanitize_sql_array(['(?, ?)', id, SecureRandom.urlsafe_base64(32)]) }
+    tokens = connection.exec_query(<<~SQL.squish, 'Invoice Share Tokens').rows.to_h
+      UPDATE invoices SET share_token = COALESCE(NULLIF(invoices.share_token, ''), new_tokens.token)
+      FROM (VALUES #{values.join(', ')}) AS new_tokens(id, token)
+      WHERE invoices.id = new_tokens.id
+      RETURNING invoices.id, invoices.share_token
+    SQL
+
+    missing.each do |inv|
+      next unless tokens[inv.id]
+
+      inv.share_token = tokens[inv.id]
+      inv.send(:clear_attribute_change, :share_token)
+    end
+  end
+
   # Calculate remaining amount for unpaid/partially paid invoices
   def remaining_amount
     (total_amount - (paid_amount || 0)).round(2)
