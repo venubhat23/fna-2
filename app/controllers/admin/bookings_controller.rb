@@ -22,8 +22,18 @@ class Admin::BookingsController < Admin::ApplicationController
     end
 
     # Booking date filter: either end may be blank; each end covers the whole day in app time zone.
-    @date_from = (Date.parse(params[:date_from]) rescue nil) if params[:date_from].present?
-    @date_to   = (Date.parse(params[:date_to]) rescue nil) if params[:date_to].present?
+    # The quick choices (Today / This week / This month) win over typed dates.
+    today = Date.current
+    case params[:period]
+    when 'today'      then @period, @date_from, @date_to = 'today', today, today
+    when 'this_week'  then @period, @date_from, @date_to = 'this_week', today.beginning_of_week, today.end_of_week
+    when 'this_month' then @period, @date_from, @date_to = 'this_month', today.beginning_of_month, today.end_of_month
+    else
+      @date_from = (Date.parse(params[:date_from]) rescue nil) if params[:date_from].present?
+      @date_to   = (Date.parse(params[:date_to]) rescue nil) if params[:date_to].present?
+      @date_from, @date_to = @date_to, @date_from if @date_from && @date_to && @date_from > @date_to
+      @period = 'custom' if @date_from || @date_to
+    end
     if @date_from || @date_to
       from = @date_from&.in_time_zone&.beginning_of_day
       to   = @date_to&.in_time_zone&.end_of_day
@@ -251,7 +261,7 @@ class Admin::BookingsController < Admin::ApplicationController
   # stage_history like the manage-stage screen does. Send Accept: application/json for a JSON reply.
   def update
     # Only re-check stock when items are being edited; a stage/payment-only update doesn't touch stock.
-    if params.dig(:booking, :booking_items_attributes).present? && !validate_stock_availability(@booking, is_update: true)
+    if params.dig(:booking, :booking_items_attributes).present? && !validate_stock_availability(@booking)
       respond_to do |format|
         format.html do
           @products = Product.active.includes(:category, image_attachment: :blob, additional_images_attachments: :blob)
@@ -834,7 +844,7 @@ class Admin::BookingsController < Admin::ApplicationController
       :payment_method, :payment_status, :discount_amount, :notes,
       :delivery_address, :cash_received, :change_amount, :status, :store_id,
       :booking_date, :is_outlet_booking, *STAGE_DETAIL_FIELDS, :transition_notes, :delivery_person_id,
-      booking_items_attributes: [:id, :product_id, :quantity, :price, :_destroy]
+      booking_items_attributes: [:id, :product_id, :product_variant_id, :quantity, :price, :_destroy]
     )
   end
 
@@ -877,19 +887,14 @@ class Admin::BookingsController < Admin::ApplicationController
            .merge('next_possible_statuses' => booking.next_possible_statuses)
   end
 
-  def validate_stock_availability(booking, is_update: false)
+  def validate_stock_availability(booking)
     stock_errors = []
 
     booking.booking_items.reject(&:marked_for_destruction?).each do |item|
       next unless item.product_id.present? && item.quantity.present? && item.quantity > 0
 
-      product = Product.find(item.product_id)
-      available_stock = product.total_batch_stock
-
-      # For updates, add back the current item's quantity if it exists
-      if is_update && item.persisted? && item.quantity_changed?
-        available_stock += (item.quantity_was || 0)
-      end
+      product = item.product || Product.find(item.product_id)
+      available_stock = item.stock_available_for_line
 
       if item.quantity > available_stock
         stock_errors << {

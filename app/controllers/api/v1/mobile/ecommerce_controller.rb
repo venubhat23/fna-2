@@ -415,10 +415,8 @@ class Api::V1::Mobile::EcommerceController < Api::V1::Mobile::BaseController
         @booking.booking_items.each do |item|
           product = products_by_id[item.product_id.to_s]
           item.association(:product).target = product if product
-          if product.has_multiple_quantities? && item.product_variant_id.present?
-            variant = ProductVariant.find_by(id: item.product_variant_id)
-            variant&.update!(available_stock: [variant.available_stock - item.quantity, 0].max)
-          else
+          # Variant stock is already reduced by BookingItem when the line is created.
+          unless product.has_multiple_quantities? && item.product_variant_id.present?
             new_stock = [product.stock - item.quantity, 0].max
             product.update!(stock: new_stock)
           end

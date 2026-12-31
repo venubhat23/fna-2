@@ -170,6 +170,9 @@
 
 
 
+<%# The other filters, for links that change only the date. %>
+<% date_query = request.query_parameters.except('page', 'period', 'date_from', 'date_to') %>
+
 <!-- Page Header -->
 <div class="d-flex justify-content-between align-items-center mb-4">
   <div>
@@ -395,6 +398,40 @@
               </div>
             </div>
           </div>
+        </div>
+
+        <!-- Date filter. The quick choices are plain links that keep the other
+             filters; the hidden field keeps the date when another filter changes. -->
+        <%= hidden_field_tag :period, @period, id: 'bookingPeriod' if @period %>
+        <div class="booking-dates mt-3">
+          <i class="bi bi-calendar3 text-secondary" aria-hidden="true"></i>
+          <% [['All dates', nil], ['Today', 'today'], ['This week', 'this_week'], ['This month', 'this_month']].each do |label, period| %>
+            <%= link_to label, admin_bookings_path(period ? date_query.merge('period' => period) : date_query),
+                  class: "booking-date-pill#{' active' if @period == period}",
+                  'aria-current': ('true' if @period == period) %>
+          <% end %>
+          <button type="button" class="booking-date-pill<%= ' active' if @period == 'custom' %>"
+                  aria-controls="bookingCustomDates" aria-expanded="<%= @period == 'custom' %>"
+                  onclick="var box = document.getElementById('bookingCustomDates'); box.hidden = !box.hidden; this.setAttribute('aria-expanded', String(!box.hidden)); if (!box.hidden) document.getElementById('bookingDateFrom').focus();">Custom date</button>
+          <div id="bookingCustomDates" class="booking-custom-dates" <%= 'hidden' unless @period == 'custom' %>>
+            <label class="small text-muted" for="bookingDateFrom">From</label>
+            <%= date_field_tag :date_from, (@date_from if @period == 'custom'), id: 'bookingDateFrom', class: 'form-control form-control-sm' %>
+            <label class="small text-muted" for="bookingDateTo">To</label>
+            <%= date_field_tag :date_to, (@date_to if @period == 'custom'), id: 'bookingDateTo', class: 'form-control form-control-sm' %>
+            <button type="submit" class="booking-date-pill active"
+                    onclick="var period = document.getElementById('bookingPeriod'); if (period) period.disabled = true;">Apply</button>
+          </div>
+          <% if @period %>
+            <span class="small text-muted">
+              <% if @date_from && @date_to %>
+                <%= [@date_from, @date_to].uniq.map { |d| d.strftime('%d %b %Y') }.join(' – ') %>
+              <% elsif @date_from %>
+                From <%= @date_from.strftime('%d %b %Y') %>
+              <% else %>
+                Up to <%= @date_to.strftime('%d %b %Y') %>
+              <% end %>
+            </span>
+          <% end %>
         </div>
       <% end %>
     </div>
@@ -690,7 +727,11 @@
           <i class="bi bi-cart-x fs-1 text-muted"></i>
         </div>
         <h5 class="text-muted mb-3">No Bookings Found</h5>
-        <p class="text-muted mb-4">Start creating bookings for your customers to manage orders and sales.</p>
+        <% if @period %>
+          <p class="text-muted mb-4">There are no bookings for the dates you picked. Try other dates or <%= link_to 'show all dates', admin_bookings_path(date_query) %>.</p>
+        <% else %>
+          <p class="text-muted mb-4">Start creating bookings for your customers to manage orders and sales.</p>
+        <% end %>
         <%= link_to "Create Booking", new_admin_booking_path, class: "btn btn-primary" %>
       </div>
     <% end %>
@@ -2165,6 +2206,66 @@ td .d-flex.gap-2 {
 .select2-results__option {
   font-size: 0.875rem !important;
   padding: 8px 12px !important;
+}
+
+/* Date filter row */
+.booking-dates,
+.booking-custom-dates {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.booking-custom-dates[hidden] {
+  display: none;
+}
+
+.booking-date-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 36px;
+  padding: 0 0.9rem;
+  background: white;
+  border: 1px solid #dee2e6;
+  border-radius: 999px;
+  color: #495057;
+  font-size: 0.8125rem;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.booking-date-pill:hover {
+  border-color: #adb5bd;
+  color: #212529;
+}
+
+.booking-date-pill:focus-visible {
+  outline: 2px solid #0d6efd;
+  outline-offset: 2px;
+}
+
+.booking-date-pill.active {
+  background: #0d6efd;
+  border-color: #0d6efd;
+  color: white;
+}
+
+.booking-custom-dates .form-control {
+  width: 150px;
+  height: 36px;
+  min-height: 0;
+  padding: 0 0.75rem;
+}
+
+@media (max-width: 576px) {
+  .booking-custom-dates label {
+    width: 2.5rem;
+  }
+
+  .booking-custom-dates .form-control {
+    width: calc(100% - 3rem);
+  }
 }
 
 /* Clear button styling */

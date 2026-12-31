@@ -596,7 +596,8 @@ class Booking < ApplicationRecord
         items = booking_items.map do |item|
           {
             product_id: item.product_id,
-            quantity: item.quantity
+            quantity: item.quantity,
+            variant_line: item.variant_stock_line?
           }
         end
 
@@ -609,6 +610,10 @@ class Booking < ApplicationRecord
           if availability[:available]
             allocations = inventory_service.allocate_stock(item[:product_id], item[:quantity])
             allocation_data << allocations
+          elsif item[:variant_line]
+            # Variant stock was already taken when the line was created, so
+            # short batches must not block confirming the booking.
+            next
           else
             insufficient_items << {
               product: Product.find(item[:product_id]).name,

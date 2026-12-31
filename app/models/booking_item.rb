@@ -38,6 +38,19 @@ class BookingItem < ApplicationRecord
     returned.send(:restore_product_stock)
   end
 
+  # Lines sold as a quantity option (variant) draw on that variant's own stock,
+  # which is what the booking screens show. Other lines use stock batches.
+  def variant_stock_line?
+    product_variant.present? && product&.has_multiple_quantities?
+  end
+
+  # Most this line may ask for. A saved line already holds its old quantity.
+  def stock_available_for_line
+    available = variant_stock_line? ? product_variant.available_stock : product.total_batch_stock
+    available += quantity_was || 0 if persisted?
+    available
+  end
+
   def gst_rate
     product&.gst_enabled ? product.gst_percentage.to_f : 0
   end
@@ -52,20 +65,27 @@ class BookingItem < ApplicationRecord
   def check_stock_availability
     return unless quantity.present? && product.present?
 
-    available_stock = product.total_batch_stock
-
-    # If this is an update, add back the previous quantity to available stock
-    if persisted? && quantity_changed?
-      available_stock += quantity_was
-    end
+    available_stock = stock_available_for_line
 
     if quantity > available_stock
       errors.add(:quantity, "only #{available_stock} units available in stock")
     end
   end
 
+  # Positive units take variant stock, negative units give it back. The column
+  # holds whole packs, so callers round part packs up (both ways, to stay even).
+  def take_variant_stock(units)
+    return if units.zero? || !variant_stock_line?
+
+    ProductVariant.where(id: product_variant_id)
+                  .update_all(["available_stock = GREATEST(available_stock - ?, 0), updated_at = ?", units, Time.current])
+    product_variant.reload
+  end
+
   def reduce_product_stock
     return unless quantity.present? && product.present?
+
+    take_variant_stock(quantity.ceil)
 
     current_stock = product.total_batch_stock
 
@@ -112,6 +132,7 @@ class BookingItem < ApplicationRecord
     old_quantity = quantity_previously_was || 0
     new_quantity = quantity
     quantity_difference = new_quantity - old_quantity
+    take_variant_stock(new_quantity.ceil - old_quantity.ceil)
     current_stock = product.total_batch_stock
 
     if quantity_difference > 0
@@ -178,6 +199,8 @@ class BookingItem < ApplicationRecord
 
   def restore_product_stock
     return unless quantity.present? && product.present?
+
+    take_variant_stock(-quantity.ceil)
 
     current_stock = product.total_batch_stock
 
