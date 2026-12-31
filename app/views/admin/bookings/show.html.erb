@@ -246,11 +246,16 @@
                   <th class="border-0 fw-semibold">Product</th>
                   <th class="border-0 fw-semibold text-center">Quantity</th>
                   <th class="border-0 fw-semibold text-end">Unit Price</th>
+                  <% if @booking.discount_amount.to_f > 0 %>
+                    <th class="border-0 fw-semibold text-end">Discount</th>
+                    <th class="border-0 fw-semibold text-end">Price After Discount</th>
+                  <% end %>
                   <th class="border-0 fw-semibold text-end">Total</th>
                 </tr>
               </thead>
               <tbody>
                 <% @booking_items.each do |item| %>
+                  <% discount = booking_item_discount(@booking, item) %>
                   <tr>
                     <td class="align-middle">
                       <div class="d-flex align-items-center">
@@ -287,10 +292,30 @@
                       <small class="text-muted d-block">pcs</small>
                     </td>
                     <td class="align-middle text-end">
-                      <span class="fw-medium">₹<%= number_with_delimiter(item.price&.to_f || 0) %></span>
+                      <% if discount %>
+                        <%= struck_price(item.price) %>
+                      <% else %>
+                        <span class="fw-medium"><%= rupees(item.price) %></span>
+                      <% end %>
                     </td>
+                    <% if @booking.discount_amount.to_f > 0 %>
+                      <td class="align-middle text-end">
+                        <% if discount %>
+                          <span class="text-success fw-medium">-<%= rupees(discount.original - discount.net) %></span>
+                          <span class="badge bg-success-subtle text-success d-block mt-1"><%= percent_label(discount.percent) %> off</span>
+                        <% else %>
+                          -
+                        <% end %>
+                      </td>
+                      <td class="align-middle text-end">
+                        <span class="fw-medium"><%= rupees(discount ? discount.net : item.price) %></span>
+                      </td>
+                    <% end %>
                     <td class="align-middle text-end">
-                      <span class="fw-bold text-success">₹<%= number_with_delimiter((item.quantity * item.price)&.to_f || 0) %></span>
+                      <% if discount %>
+                        <small class="d-block"><%= struck_price(discount.original_total) %></small>
+                      <% end %>
+                      <span class="fw-bold text-success"><%= rupees(discount ? discount.net_total : item.quantity * item.price) %></span>
                     </td>
                   </tr>
                 <% end %>
@@ -327,55 +352,52 @@
         <h6 class="mb-0">Payment Summary</h6>
       </div>
       <div class="card-body">
-        <div class="d-flex justify-content-between align-items-center mb-2">
-          <span class="text-muted">Subtotal:</span>
-          <span class="fw-medium">₹<%= number_with_delimiter(@booking.subtotal&.to_f || 0) %></span>
-        </div>
-
-        <% if @booking.discount_amount.present? && @booking.discount_amount.to_f > 0 %>
+        <%
+          original_total = (@booking.calculated_subtotal.to_d + @booking.calculated_tax_amount.to_d).round(2)
+          discount_total = @booking.discount_amount.to_d.round(2)
+          discounted = discount_total > 0 && original_total > 0
+          # Prices include GST, so the GST actually charged shrinks with the discount
+          charged_ratio = discounted ? (original_total - discount_total) / original_total : 1
+          tax_total = (@booking.calculated_tax_amount.to_d * charged_ratio).round(2)
+          items_after_discount = original_total - (discounted ? discount_total : 0)
+          gst_rates = @booking_items.map(&:gst_rate).select(&:positive?).uniq
+        %>
+        <% if discounted %>
           <div class="d-flex justify-content-between align-items-center mb-2">
-            <span class="text-muted">Discount:</span>
-            <span class="fw-medium text-success">-₹<%= number_with_delimiter(@booking.discount_amount.to_f) %></span>
+            <span class="text-muted">Original Price:</span>
+            <%= struck_price(original_total) %>
+          </div>
+          <div class="d-flex justify-content-between align-items-center mb-2">
+            <span class="text-muted">
+              Discount
+              <span class="badge bg-success-subtle text-success"><%= percent_label((discount_total * 100 / original_total).round(2)) %> off</span>
+            </span>
+            <span class="fw-medium text-success">-<%= rupees(discount_total) %></span>
           </div>
         <% end %>
 
-        <div class="d-flex justify-content-between align-items-center mb-3 pb-2 border-bottom">
-          <%
-            # Calculate the actual total tax rate from all booking items
-            total_tax_rate = 0
-            total_base_amount = 0
-            @booking.booking_items.each do |item|
-              if item.product&.gst_enabled && item.product.gst_percentage.to_f > 0
-                base_amount = item.quantity * (item.price || 0)
-                total_base_amount += base_amount
-                total_tax_rate += item.product.gst_percentage.to_f
-              end
-            end
-            # Calculate weighted average tax rate
-            avg_tax_rate = @booking.booking_items.any? { |item| item.product&.gst_enabled } ?
-              (total_tax_rate / @booking.booking_items.select { |item| item.product&.gst_enabled }.count rescue 0) : 0
-            tax_display = avg_tax_rate.to_i == avg_tax_rate ? avg_tax_rate.to_i : avg_tax_rate.round(2)
-          %>
-          <span class="text-muted">Tax (<%= tax_display %>%):</span>
-          <span class="fw-medium">₹<%= number_with_delimiter(@booking.tax_amount&.to_f || 0) %></span>
-        </div>
-
-        <% if @booking.discount_amount.present? && @booking.discount_amount.to_f > 0 %>
-          <% original_total = ((@booking.subtotal || @booking.calculated_subtotal).to_f + (@booking.tax_amount || @booking.calculated_tax_amount).to_f).round(2) %>
+        <% if @booking.shipping_charges.to_f > 0 %>
           <div class="d-flex justify-content-between align-items-center mb-2">
-            <span class="text-muted">Original Total:</span>
-            <span class="fw-medium text-muted"><s>₹<%= number_with_delimiter(original_total) %></s></span>
-          </div>
-          <div class="d-flex justify-content-between align-items-center mb-3">
-            <span class="fw-bold fs-5">Final Amount:</span>
-            <span class="fw-bold fs-5 text-success">₹<%= number_with_delimiter((original_total - @booking.discount_amount.to_f).round(2)) %></span>
-          </div>
-        <% else %>
-          <div class="d-flex justify-content-between align-items-center mb-3">
-            <span class="fw-bold fs-5">Total:</span>
-            <span class="fw-bold fs-5 text-primary">₹<%= number_with_delimiter(@booking.total_amount&.to_f || 0) %></span>
+            <span class="text-muted">Shipping:</span>
+            <span class="fw-medium"><%= rupees(@booking.shipping_charges) %></span>
           </div>
         <% end %>
+
+        <div class="d-flex justify-content-between align-items-center border-top pt-2 mb-2">
+          <span class="fw-bold fs-5"><%= !discounted ? 'Total:' : @booking.shipping_charges.to_f > 0 ? 'Final Amount:' : 'Price After Discount:' %></span>
+          <span class="fw-bold fs-5 text-success"><%= rupees(items_after_discount + @booking.shipping_charges.to_d) %></span>
+        </div>
+
+        <div class="small text-muted mb-3">
+          <div class="d-flex justify-content-between">
+            <span>Price before GST</span>
+            <span><%= rupees(items_after_discount - tax_total) %></span>
+          </div>
+          <div class="d-flex justify-content-between">
+            <span>GST<%= " (#{percent_label(gst_rates.first)})" if gst_rates.one? %> included</span>
+            <span><%= rupees(tax_total) %></span>
+          </div>
+        </div>
 
         <% if (@booking.cash_received&.to_f || 0) > 0 %>
           <div class="bg-light p-3 rounded">

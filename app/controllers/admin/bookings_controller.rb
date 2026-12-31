@@ -1104,7 +1104,8 @@ class Admin::BookingsController < Admin::ApplicationController
         quantity: item.quantity,
         unit_price: unit_price,
         total_amount: item_total,
-        product: product
+        product: product,
+        **booking.invoice_discount_attributes_for(item)
       )
 
       total_amount += item_total

@@ -563,6 +563,9 @@
       # FIXED: Use stored database values instead of recalculating everything
       invoice_items = @invoice&.invoice_items&.includes(:product) || []
 
+      # Lines sold below their original price
+      line_discounts = invoice_discounts(@invoice, invoice_items)
+
       # Calculate if any product has GST (adapting for admin invoice structure)
       has_gst = invoice_items.any? { |item| item.product&.gst_enabled }
 
@@ -694,9 +697,7 @@
                   <% if item.description.present? && item.description != (item.product&.name || 'Product') %>
                     <br><span class="description"><%= item.description %></span>
                   <% end %>
-                  <% if item.respond_to?(:discount_label) && item.discount_label %>
-                    <br><span class="description" style="color:#047857;">MRP ₹<%= '%.2f' % item.list_unit_price.to_f %> · <%= item.discount_label %></span>
-                  <% end %>
+                  <%= invoice_line_discount_tag(line_discounts[item]) %>
                 </div>
               </td>
               <td class="center-align"><%= item.product&.hsn_code || '-' %></td>
@@ -720,7 +721,7 @@
                 <span class="tax-rate">(<%= total_gst_rate.to_i == total_gst_rate ? total_gst_rate.to_i : total_gst_rate %>%)</span>
               </td>
               <td class="right-align">
-                ₹<%= number_with_delimiter(item.total_amount.round, delimiter: ',') %>
+                <% if line_discounts[item] %><%= struck_price(line_discounts[item].original_total) %><br /><% end %>₹<%= number_with_delimiter(item.total_amount.round, delimiter: ',') %>
               </td>
             </tr>
           <% end %>
@@ -789,6 +790,7 @@
           </td>
           <td class="tax-summary-cell">
             <div class="tax-summary">
+              <%= invoice_discount_summary_tag(line_discounts, final_total) %>
               <div class="tax-line">
                 <span class="tax-label">TAXABLE AMOUNT</span>
                 <span class="tax-amount">₹ <%= number_with_delimiter(taxable_amount.round(2), delimiter: ',') %></span>

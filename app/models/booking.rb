@@ -469,6 +469,18 @@ class Booking < ApplicationRecord
     unit_price
   end
 
+  # Original price + ₹ off for the invoice line built from booking_item, so the
+  # invoice can show how its price was reached. {} when the booking has no discount.
+  # discount_value is ₹ off the whole line, like the invoice edit form's "₹" option.
+  def invoice_discount_attributes_for(booking_item)
+    original = booking_item.price.to_f.round(2)
+    net = invoice_unit_price_for(booking_item).round(2)
+    return {} unless original > net
+
+    { original_unit_price: original, discount_type: 'fixed',
+      discount_value: ((original - net) * booking_item.quantity.to_f).round(2) }
+  end
+
   # Generate a proper Invoice record (with InvoiceItems) for this booking, used by
   # the mobile admin UI's "mark as paid at checkout" flow. Sets invoice_generated=true
   # and invoice_number on the booking so the admin UI recognises it as invoiced.
@@ -498,7 +510,8 @@ class Booking < ApplicationRecord
         quantity: item.quantity,
         unit_price: unit_price,
         total_amount: item_total,
-        product: product
+        product: product,
+        **invoice_discount_attributes_for(item)
       )
     end
 

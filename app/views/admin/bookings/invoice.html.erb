@@ -579,6 +579,15 @@
     <% end %>
 
     <%
+      # Each line's share of the booking discount, and its pre-GST amount after it
+      line_discounts = {}.compare_by_identity
+      net_taxable = {}.compare_by_identity
+      (@booking.booking_items || []).each do |item|
+        discount = line_discounts[item] = booking_item_discount(@booking, item)
+        net_taxable[item] = discount ? discount.net_total / (1 + item.gst_rate.to_d / 100) : item.taxable_amount
+      end
+      line_discounts.compact!
+
       # Calculate if any product has GST (adapting for booking structure)
       has_gst = @booking.booking_items&.any? { |item| item.product&.gst_enabled }
 
@@ -591,7 +600,7 @@
 
       (@booking.booking_items || []).each do |item|
         # Base amount (quantity × price)
-        base_amount = item.taxable_amount
+        base_amount = net_taxable[item]
 
         if item.product&.gst_enabled
           # Only add to taxable amount if GST is enabled
@@ -745,6 +754,7 @@
               <td>
                 <div>
                   <%= item.product&.name || 'Product' %>
+                  <%= invoice_line_discount_tag(line_discounts[item]) %>
                 </div>
               </td>
               <td class="center-align"><%= item.product&.hsn_code || '-' %></td>
@@ -752,13 +762,13 @@
               <td class="right-align">
                 <%
                   # Display unit price (base price without GST)
-                  unit_price = item.taxable_amount / item.quantity
+                  unit_price = net_taxable[item] / item.quantity
                 %>
                 ₹<%= number_with_delimiter(sprintf('%.2f', unit_price), delimiter: ',') %>
               </td>
               <td class="right-align">
                 <%
-                  base_amount = item.taxable_amount
+                  base_amount = net_taxable[item]
                   if item.product&.gst_enabled
                     # Use individual tax percentages if available, otherwise split the total GST rate
                     if item.product.cgst_percentage.present? || item.product.sgst_percentage.present?
@@ -779,7 +789,7 @@
               <td class="right-align">
                 <%
                   # Calculate final amount: base amount + tax amount
-                  base_amount = item.taxable_amount
+                  base_amount = net_taxable[item]
                   if item.product&.gst_enabled
                     if item.product.cgst_percentage.present? || item.product.sgst_percentage.present?
                       total_gst_rate = (item.product.cgst_percentage || 0) + (item.product.sgst_percentage || 0) + (item.product.igst_percentage || 0)
@@ -792,7 +802,7 @@
                     final_amount = base_amount
                   end
                 %>
-                ₹<%= number_with_delimiter(final_amount.round(2), delimiter: ',') %>
+                <% if line_discounts[item] %><%= struck_price(line_discounts[item].original_total) %><br /><% end %>₹<%= number_with_delimiter(final_amount.round(2), delimiter: ',') %>
               </td>
             </tr>
           <% end %>
@@ -861,6 +871,7 @@
           </td>
           <td class="tax-summary-cell">
             <div class="tax-summary">
+              <%= invoice_discount_summary_tag(line_discounts, final_total) %>
               <div class="tax-line">
                 <span class="tax-label">TAXABLE AMOUNT</span>
                 <span class="tax-amount">₹ <%= number_with_delimiter(taxable_amount.round(2), delimiter: ',') %></span>
@@ -872,7 +883,7 @@
 
                 (@booking.booking_items || []).each do |item|
                   if item.product&.gst_enabled
-                    base_amount = item.taxable_amount
+                    base_amount = net_taxable[item]
 
                     # Handle CGST/SGST calculation
                     if item.product.cgst_percentage.present? && item.product.sgst_percentage.present?
