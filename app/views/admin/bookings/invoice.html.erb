@@ -955,7 +955,7 @@
                 <h3>Total Amount (in words)</h3>
                 <%
                   # Convert number to words - enhanced implementation
-                  total_amount_int = subtotal_amount.to_i
+                  total_amount_int = subtotal_amount.round
                   ones = ["", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine"]
                   teens = ["Ten", "Eleven", "Twelve", "Thirteen", "Fourteen", "Fifteen", "Sixteen", "Seventeen", "Eighteen", "Nineteen"]
                   tens = ["", "", "Twenty", "Thirty", "Forty", "Fifty", "Sixty", "Seventy", "Eighty", "Ninety"]
