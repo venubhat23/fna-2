@@ -649,7 +649,7 @@ class Admin::DistributorPayoutsController < Admin::ApplicationController
   end
 
   def generate_distributor_invoice_number
-    "INV-DIST-#{Date.current.strftime('%Y%m%d')}-#{rand(10000..99999)}"
+    Invoice.generate_payout_invoice_number('DIST')
   end
 
   def create_ambassador_commission_record(policy, commission_payout, transaction_id, payment_date, notes)
@@ -805,7 +805,7 @@ class Admin::DistributorPayoutsController < Admin::ApplicationController
   end
 
   def generate_ambassador_invoice_number
-    "INV-AMB-#{Date.current.strftime('%Y%m%d')}-#{rand(10000..99999)}"
+    Invoice.generate_payout_invoice_number('AMB')
   end
 
   def authorize_admin_access

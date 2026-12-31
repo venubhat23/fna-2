@@ -51,6 +51,6 @@ class CustomerWallet < ApplicationRecord
   end
 
   def generate_reference_number
-    "TXN#{Time.current.to_i}#{rand(1000..9999)}"
+    "TXN#{Time.current.to_i}#{SecureRandom.hex(4).upcase}"
   end
 end

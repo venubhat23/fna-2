@@ -36,7 +36,10 @@ class BookingInvoice < ApplicationRecord
   def generate_invoice_number
     return if invoice_number.present?
 
-    self.invoice_number = "INV#{Date.current.strftime('%Y%m%d')}#{SecureRandom.hex(3).upcase}"
+    loop do
+      self.invoice_number = "INV#{Date.current.strftime('%Y%m%d')}#{SecureRandom.hex(3).upcase}"
+      break unless BookingInvoice.exists?(invoice_number: invoice_number)
+    end
   end
 
   def set_defaults

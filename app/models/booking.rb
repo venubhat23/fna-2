@@ -86,13 +86,21 @@ class Booking < ApplicationRecord
   scope :in_progress, -> { where(status: [:processing, :packed, :shipped, :out_for_delivery]) }
 
   def generate_booking_number
-    self.booking_number ||= "BK#{Date.current.strftime('%Y%m%d')}#{SecureRandom.hex(3).upcase}"
+    return if booking_number.present?
+
+    loop do
+      self.booking_number = "BK#{Date.current.strftime('%Y%m%d')}#{SecureRandom.hex(3).upcase}"
+      break unless Booking.exists?(booking_number: booking_number)
+    end
   end
 
   def generate_invoice_number
     return if invoice_number.present?
 
-    self.invoice_number = "INV#{Date.current.strftime('%Y%m%d')}#{SecureRandom.hex(3).upcase}"
+    loop do
+      self.invoice_number = "INV#{Date.current.strftime('%Y%m%d')}#{SecureRandom.hex(3).upcase}"
+      break unless Booking.exists?(invoice_number: invoice_number)
+    end
     self.invoice_generated = true
 
     # Save the booking first

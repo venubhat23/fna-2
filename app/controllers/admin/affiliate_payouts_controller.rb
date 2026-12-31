@@ -623,15 +623,6 @@ class Admin::AffiliatePayoutsController < Admin::ApplicationController
     # Generate unique invoice number
     invoice_number = generate_invoice_number
 
-    # Check if invoice already exists with this invoice number
-    existing_invoice = Invoice.find_by(invoice_number: invoice_number)
-
-    # If exists, generate a new unique number
-    while existing_invoice
-      invoice_number = generate_invoice_number
-      existing_invoice = Invoice.find_by(invoice_number: invoice_number)
-    end
-
     # Create invoice
     begin
       invoice = Invoice.create!(
@@ -692,7 +683,7 @@ class Admin::AffiliatePayoutsController < Admin::ApplicationController
   end
 
   def generate_invoice_number
-    "INV-AFF-#{Date.current.strftime('%Y%m%d')}-#{rand(10000..99999)}"
+    Invoice.generate_payout_invoice_number('AFF')
   end
 
 end

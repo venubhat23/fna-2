@@ -199,13 +199,9 @@ class Admin::InvoiceCheckController < ApplicationController
     # Get month name for invoice number
     month_abbreviation = month.to_s.rjust(2, '0')  # Format as 01, 02, etc.
 
-    # Generate unique invoice number with month
-    invoice_number = generate_invoice_number_with_month(month)
-
-    # Create invoice
+    # Create invoice (the model assigns the next unique number for invoice_date's month)
     invoice = Invoice.create!(
       customer: customer,
-      invoice_number: invoice_number,
       invoice_date: Date.new(year, month, -1), # Last day of the month
       due_date: Date.new(year, month, -1) + 5.days,
       total_amount: total_amount,
@@ -247,10 +243,6 @@ class Admin::InvoiceCheckController < ApplicationController
     invoice.generate_share_token! if invoice.respond_to?(:generate_share_token!)
 
     invoice
-  end
-
-  def generate_invoice_number_with_month(month)
-    Invoice.generate_invoice_number_for_month(month)
   end
 
   def calculate_invoice_stats_for_month(month, year, delivery_person_id = nil)

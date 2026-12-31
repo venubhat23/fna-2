@@ -156,7 +156,6 @@ class Customer::CheckoutController < Customer::BaseController
         # Create booking attributes (similar to admin bookings controller)
         booking_attributes = {
           customer: current_customer,
-          booking_number: generate_booking_number,
           booking_date: Time.current,
           status: 'confirmed',
           payment_method: params[:payment_method] || 'cod',
@@ -320,7 +319,6 @@ class Customer::CheckoutController < Customer::BaseController
     # Create booking with minimal attributes first (like admin controller)
     booking_attributes = {
       customer: current_customer,
-      booking_number: generate_booking_number,
       booking_date: Time.current,
       status: 'confirmed',
       payment_method: params[:payment_method] || 'cod',
@@ -385,11 +383,6 @@ class Customer::CheckoutController < Customer::BaseController
       Rails.logger.error "Booking items errors: #{booking.booking_items.map(&:errors).map(&:full_messages).flatten.join(', ')}"
       nil
     end
-  end
-
-
-  def generate_booking_number
-    "BK#{Date.current.strftime('%Y%m%d')}#{rand(1000..9999)}"
   end
 
 

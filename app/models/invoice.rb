@@ -193,43 +193,31 @@ class Invoice < ApplicationRecord
   def generate_invoice_number
     return if invoice_number.present?
 
-    # Get the month from invoice_date or current date
-    invoice_month = (invoice_date || Date.current).month
-    month_prefix = invoice_month.to_s.rjust(2, '0')
-
-    # Get the next invoice number for this month
-    last_invoice = Invoice.where("invoice_number LIKE ?", "INV-#{month_prefix}-%")
-                         .order(created_at: :desc)
-                         .first
-
-    if last_invoice
-      # Extract the number part and increment
-      last_number = last_invoice.invoice_number.split('-').last.to_i
-      next_number = (last_number + 1).to_s.rjust(5, '0')
-    else
-      # Start from 00001 for this month
-      next_number = '00001'
-    end
-
-    self.invoice_number = "INV-#{month_prefix}-#{next_number}"
+    self.invoice_number = self.class.generate_invoice_number_for_month((invoice_date || Date.current).month)
   end
 
-  # Helper method to generate month-based invoice number for specific month
+  # Next INV-MM-NNNNN number for the month. Runs inside the save transaction, so the
+  # advisory lock makes simultaneous invoices wait their turn instead of both picking
+  # the same number. Uses the highest number, not the most recently created invoice.
   def self.generate_invoice_number_for_month(month)
     month_prefix = month.to_s.rjust(2, '0')
+    connection.execute("SELECT pg_advisory_xact_lock(hashtext('invoice_number_#{month_prefix}'))")
 
-    last_invoice = where("invoice_number LIKE ?", "INV-#{month_prefix}-%")
-                   .order(created_at: :desc)
-                   .first
-
-    if last_invoice
-      last_number = last_invoice.invoice_number.split('-').last.to_i
-      next_number = (last_number + 1).to_s.rjust(5, '0')
-    else
-      next_number = '00001'
+    # uncached: a repeated MAX query must not be answered from the request's query cache
+    last_number = uncached do
+      where('invoice_number ~ ?', "^INV-#{month_prefix}-[0-9]{1,9}$")
+        .maximum(Arel.sql("CAST(SPLIT_PART(invoice_number, '-', 3) AS INTEGER)"))
     end
 
-    "INV-#{month_prefix}-#{next_number}"
+    "INV-#{month_prefix}-#{(last_number.to_i + 1).to_s.rjust(5, '0')}"
+  end
+
+  # Unique number for payout invoices, e.g. INV-DIST-20261231-1A2B3C4D
+  def self.generate_payout_invoice_number(type)
+    loop do
+      number = "INV-#{type}-#{Date.current.strftime('%Y%m%d')}-#{SecureRandom.hex(4).upcase}"
+      return number unless exists?(invoice_number: number)
+    end
   end
 
   def generate_share_token
