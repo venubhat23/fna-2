@@ -170,32 +170,9 @@ class Admin::InvoicesController < Admin::ApplicationController
 
     # Filter customers based on invoice status and uninvoiced MilkDeliveryTasks
     if month > 0 && year > 0
-      # Get customers who already have invoices for this month/year
-      existing_customer_ids = Invoice.where(month: month, year: year)
-                                    .where(customer_id: potential_customers.pluck(:id))
-                                    .pluck(:customer_id)
-
-      # Get customers who don't have invoices for this month
-      customers_without_invoices = potential_customers.where.not(id: existing_customer_ids).pluck(:id)
-
-      # Get customers who have uninvoiced MilkDeliveryTasks for this month
-      customers_with_uninvoiced_tasks = []
-      if defined?(MilkDeliveryTask)
-        start_date = Date.new(year, month, 1)
-        end_date = Date.new(year, month, -1)
-        customers_with_uninvoiced_tasks = Customer.joins(:milk_delivery_tasks)
-                                                 .where(id: potential_customers.pluck(:id))
-                                                 .where(milk_delivery_tasks: {
-                                                   delivery_date: start_date..end_date,
-                                                   invoiced: [false, nil]
-                                                 })
-                                                 .distinct
-                                                 .pluck(:id)
-      end
-
-      # Combine both groups: customers without invoices OR customers with uninvoiced tasks
-      final_customer_ids = (customers_without_invoices + customers_with_uninvoiced_tasks).uniq
-      available_customers = potential_customers.where(id: final_customer_ids)
+      available_customers = potential_customers.where(
+        id: invoiceable_customer_ids(potential_customers.pluck(:id), month, year)
+      )
     else
       available_customers = potential_customers
     end
@@ -228,29 +205,7 @@ class Admin::InvoicesController < Admin::ApplicationController
                               .where(customer_id: potential_customers.pluck(:id))
                               .includes(:customer)
 
-    existing_customer_ids = existing_invoices.pluck(:customer_id)
-
-    # Get customers who don't have invoices for this month
-    customers_without_invoices = potential_customers.where.not(id: existing_customer_ids).pluck(:id)
-
-    # Get customers who have uninvoiced MilkDeliveryTasks for this month
-    customers_with_uninvoiced_tasks = []
-    if defined?(MilkDeliveryTask)
-      start_date = Date.new(year, month, 1)
-      end_date = Date.new(year, month, -1)
-
-      customers_with_uninvoiced_tasks = Customer.joins(:milk_delivery_tasks)
-                                               .where(id: potential_customers.pluck(:id))
-                                               .where(milk_delivery_tasks: {
-                                                 delivery_date: start_date..end_date,
-                                                 invoiced: [false, nil]
-                                               })
-                                               .distinct
-                                               .pluck(:id)
-    end
-
-    # Combine both groups: customers without invoices OR customers with uninvoiced tasks
-    final_customer_ids = (customers_without_invoices + customers_with_uninvoiced_tasks).uniq
+    final_customer_ids = invoiceable_customer_ids(potential_customers.pluck(:id), month, year)
     available_customers = potential_customers.where(id: final_customer_ids)
 
     summary = {
@@ -260,7 +215,6 @@ class Admin::InvoicesController < Admin::ApplicationController
       total_potential_customers: potential_customers.count,
       existing_invoices_count: existing_invoices.count,
       available_customers_count: available_customers.count,
-      customers_with_uninvoiced_tasks: customers_with_uninvoiced_tasks.count,
       existing_customers: existing_invoices.map { |inv|
         {
           id: inv.customer.id,
@@ -294,32 +248,8 @@ class Admin::InvoicesController < Admin::ApplicationController
     # Get potential customers using the helper method
     potential_customers = get_potential_customers(customer_selection, customer_ids, delivery_person_id, month, year)
 
-    # Filter customers based on invoice status and uninvoiced MilkDeliveryTasks
-    existing_customer_ids = Invoice.where(month: month, year: year)
-                                  .where(customer_id: potential_customers.pluck(:id))
-                                  .pluck(:customer_id)
-
-    # Get customers who don't have invoices for this month
-    customers_without_invoices = potential_customers.where.not(id: existing_customer_ids).pluck(:id)
-
-    # Get customers who have uninvoiced MilkDeliveryTasks for this month
-    customers_with_uninvoiced_tasks = []
-    if defined?(MilkDeliveryTask)
-      start_date = Date.new(year, month, 1)
-      end_date = Date.new(year, month, -1)
-
-      customers_with_uninvoiced_tasks = Customer.joins(:milk_delivery_tasks)
-                                               .where(id: potential_customers.pluck(:id))
-                                               .where(milk_delivery_tasks: {
-                                                 delivery_date: start_date..end_date,
-                                                 invoiced: [false, nil]
-                                               })
-                                               .distinct
-                                               .pluck(:id)
-    end
-
-    # Combine both groups: customers without invoices OR customers with uninvoiced tasks
-    final_customer_ids = (customers_without_invoices + customers_with_uninvoiced_tasks).uniq
+    # Same rule as the dialog's customer list, so nobody is invoiced twice for the month
+    final_customer_ids = invoiceable_customer_ids(potential_customers.pluck(:id), month, year)
     customers = potential_customers.where(id: final_customer_ids)
     customer_count = customers.count
 
@@ -822,6 +752,35 @@ class Admin::InvoicesController < Admin::ApplicationController
 
       (booking_customer_ids + subscription_customer_ids + template_customer_ids).compact.uniq
     end
+  end
+
+  # Which of these customers the bulk generator may still invoice for the month:
+  #   - no invoice for the month yet, or
+  #   - only invoices without milk deliveries (e.g. a single booking's invoice), while
+  #     billable deliveries are still waiting.
+  # Once the month's milk invoice exists the customer is left out, even if deliveries were
+  # added later; those can be billed with the "CI" button (generate_for_subscription).
+  # The description check is needed because changing a subscription clears the item's task link.
+  # A cancelled milk invoice doesn't count as the month's milk invoice.
+  def invoiceable_customer_ids(customer_ids, month, year)
+    month_invoices = Invoice.where(month: month, year: year, customer_id: customer_ids)
+    invoiced_ids = month_invoices.distinct.pluck(:customer_id)
+    return customer_ids if invoiced_ids.empty?
+
+    milk_invoiced_ids = month_invoices.where("invoices.status IS DISTINCT FROM 'cancelled'")
+                                      .joins(:invoice_items)
+                                      .where("invoice_items.milk_delivery_task_id IS NOT NULL OR invoice_items.description LIKE '% - Milk Deliveries (%'")
+                                      .distinct.pluck(:customer_id)
+
+    # Same statuses generate_customer_invoice bills
+    start_date = Date.new(year, month, 1)
+    waiting_ids = MilkDeliveryTask.where(customer_id: invoiced_ids - milk_invoiced_ids,
+                                         delivery_date: start_date..start_date.end_of_month,
+                                         status: %w[pending scheduled completed],
+                                         invoiced: [false, nil])
+                                  .distinct.pluck(:customer_id)
+
+    (customer_ids - invoiced_ids) + waiting_ids
   end
 
   def get_potential_customers(customer_selection, customer_ids, delivery_person_id, month = nil, year = nil)
