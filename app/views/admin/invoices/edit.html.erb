@@ -83,204 +83,11 @@
         </div>
       </div>
 
-      <!-- Invoice Line Items -->
-      <div class="card border-0 shadow-sm">
-        <div class="card-header bg-white border-0 py-3 d-flex justify-content-between align-items-center">
-          <h6 class="mb-0 text-dark">Invoice Line Items</h6>
-          <button type="button" class="btn btn-primary btn-sm" onclick="addNewLineItem()">
-            <i class="bi bi-plus-lg me-1"></i>Add Product
-          </button>
-        </div>
-        <div class="card-body">
-          <div id="line-items-container">
-            <% @invoice_items.each_with_index do |item, index| %>
-              <div class="line-item-row" data-index="<%= index %>">
-                <div class="row g-3 align-items-end">
-                  <div class="col-12 col-lg-4">
-                    <label class="form-label">Product</label>
-                    <select class="form-select product-select" onchange="updateProductPrice(this)">
-                      <option value="">Select Product...</option>
-                      <%= render 'admin/invoices/product_options', products: invoice_product_options, selected_key: invoice_option_key.call(item) %>
-                    </select>
-                    <input type="hidden" class="product-id-input" name="invoice[invoice_items_attributes][<%= index %>][product_id]" value="<%= item.product_id %>">
-                  </div>
-                  <div class="col-6 col-md-2 col-lg-1">
-                    <label class="form-label">Qty</label>
-                    <input type="number"
-                           name="invoice[invoice_items_attributes][<%= index %>][quantity]"
-                           value="<%= item.quantity %>"
-                           min="0.5"
-                           step="0.5"
-                           class="form-control quantity-input"
-                           oninput="calculateLineTotal(this)"
-                           onchange="calculateLineTotal(this)"
-                           required>
-                  </div>
-                  <div class="col-6 col-md-3 col-lg-2">
-                    <label class="form-label">Price</label>
-                    <div class="input-group">
-                      <span class="input-group-text">₹</span>
-                      <input type="number"
-                             name="invoice[invoice_items_attributes][<%= index %>][original_unit_price]"
-                             value="<%= (item.original_unit_price.presence || item.unit_price) %>"
-                             step="0.01"
-                             min="0"
-                             class="form-control list-price-input"
-                             oninput="applyLineDiscount(this)"
-                             required>
-                    </div>
-                  </div>
-                  <div class="col-7 col-md-4 col-lg-2 line-discount-col">
-                    <label class="form-label">Discount</label>
-                    <div class="input-group line-discount-group">
-                      <select name="invoice[invoice_items_attributes][<%= index %>][discount_type]" class="form-select discount-type-input" onchange="applyLineDiscount(this)">
-                        <option value="" <%= 'selected' if item.discount_type.to_s == '' %>>None</option>
-                        <option value="percentage" <%= 'selected' if item.discount_type.to_s == 'percentage' %>>%</option>
-                        <option value="fixed" <%= 'selected' if item.discount_type.to_s == 'fixed' %>>₹</option>
-                      </select>
-                      <input type="number"
-                             name="invoice[invoice_items_attributes][<%= index %>][discount_value]"
-                             value="<%= item.discount_value %>"
-                             step="0.01" min="0" placeholder="0"
-                             class="form-control discount-value-input"
-                             oninput="applyLineDiscount(this)">
-                    </div>
-                    <small class="line-net-hint">Net ₹<span class="net-price-display"><%= sprintf('%.2f', item.unit_price.to_f) %></span>/unit<span class="line-saving"></span></small>
-                    <input type="hidden" name="invoice[invoice_items_attributes][<%= index %>][unit_price]" value="<%= item.unit_price %>" class="unit-price-input">
-                  </div>
-                  <div class="col-5 col-md-3 col-lg-2">
-                    <label class="form-label">Total</label>
-                    <div class="input-group">
-                      <span class="input-group-text">₹</span>
-                      <input type="number"
-                             name="invoice[invoice_items_attributes][<%= index %>][total_amount]"
-                             value="<%= item.total_amount %>"
-                             step="0.01"
-                             class="form-control line-total"
-                             readonly>
-                    </div>
-                  </div>
-                  <div class="col-12 col-lg-1 text-end text-lg-start">
-                    <button type="button" class="btn btn-outline-danger btn-sm line-remove-btn" onclick="removeLineItem(this)" title="Remove Item">
-                      <i class="bi bi-trash"></i>
-                    </button>
-                  </div>
-                </div>
-                <div class="row mt-2">
-                  <div class="col-12">
-                    <input type="text"
-                           name="invoice[invoice_items_attributes][<%= index %>][description]"
-                           value="<%= item.description %>"
-                           class="form-control"
-                           placeholder="Item description (optional)">
-                  </div>
-                </div>
-                <input type="hidden" name="invoice[invoice_items_attributes][<%= index %>][id]" value="<%= item.id %>">
-              </div>
-              <% unless index == @invoice_items.length - 1 %>
-                <hr class="my-3">
-              <% end %>
-            <% end %>
-
-            <!-- Template for new items (hidden) -->
-            <div id="line-item-template" style="display: none;">
-              <div class="line-item-row" data-index="">
-                <div class="row g-3 align-items-end">
-                  <div class="col-12 col-lg-4">
-                    <label class="form-label">Product</label>
-                    <select class="form-select product-select" onchange="updateProductPrice(this)">
-                      <option value="">Select Product...</option>
-                      <%= render 'admin/invoices/product_options', products: invoice_product_options, selected_key: nil %>
-                    </select>
-                    <input type="hidden" class="product-id-input" name="" value="">
-                  </div>
-                  <div class="col-6 col-md-2 col-lg-1">
-                    <label class="form-label">Qty</label>
-                    <input type="number"
-                           name=""
-                           value="0.5"
-                           min="0.5"
-                           step="0.5"
-                           class="form-control quantity-input"
-                           oninput="calculateLineTotal(this)"
-                           onchange="calculateLineTotal(this)"
-                           required>
-                  </div>
-                  <div class="col-6 col-md-3 col-lg-2">
-                    <label class="form-label">Price</label>
-                    <div class="input-group">
-                      <span class="input-group-text">₹</span>
-                      <input type="number"
-                             name=""
-                             value="0"
-                             step="0.01"
-                             min="0"
-                             class="form-control list-price-input"
-                             oninput="applyLineDiscount(this)"
-                             required>
-                    </div>
-                  </div>
-                  <div class="col-7 col-md-4 col-lg-2 line-discount-col">
-                    <label class="form-label">Discount</label>
-                    <div class="input-group line-discount-group">
-                      <select name="" class="form-select discount-type-input" onchange="applyLineDiscount(this)">
-                        <option value="" >None</option>
-                        <option value="percentage" >%</option>
-                        <option value="fixed" >₹</option>
-                      </select>
-                      <input type="number"
-                             name=""
-                             value=""
-                             step="0.01" min="0" placeholder="0"
-                             class="form-control discount-value-input"
-                             oninput="applyLineDiscount(this)">
-                    </div>
-                    <small class="line-net-hint">Net ₹<span class="net-price-display">0.00</span>/unit<span class="line-saving"></span></small>
-                    <input type="hidden" name="" value="0" class="unit-price-input">
-                  </div>
-                  <div class="col-5 col-md-3 col-lg-2">
-                    <label class="form-label">Total</label>
-                    <div class="input-group">
-                      <span class="input-group-text">₹</span>
-                      <input type="number"
-                             name=""
-                             value="0"
-                             step="0.01"
-                             class="form-control line-total"
-                             readonly>
-                    </div>
-                  </div>
-                  <div class="col-12 col-lg-1 text-end text-lg-start">
-                    <button type="button" class="btn btn-outline-danger btn-sm line-remove-btn" onclick="removeLineItem(this)" title="Remove Item">
-                      <i class="bi bi-trash"></i>
-                    </button>
-                  </div>
-                </div>
-                <div class="row mt-2">
-                  <div class="col-12">
-                    <input type="text"
-                           name=""
-                           class="form-control"
-                           placeholder="Item description (optional)">
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <% if @invoice_items.empty? %>
-            <div id="no-items-message" class="text-center py-4 text-muted">
-              <i class="bi bi-plus-circle display-4 d-block mb-2"></i>
-              <p>No line items yet. Click "Add Product" to get started.</p>
-            </div>
-          <% end %>
-        </div>
-      </div>
     </div>
 
     <!-- Invoice Summary -->
     <div class="col-lg-4">
-      <div class="card border-0 shadow-sm sticky-top" style="top: 2rem;">
+      <div class="card border-0 shadow-sm mb-4">
         <div class="card-header bg-white border-0 py-3">
           <h6 class="mb-0 text-dark">Invoice Summary</h6>
         </div>
@@ -348,13 +155,208 @@
         </div>
       </div>
 
-      <!-- Action Buttons -->
-      <div class="mt-4">
-        <div class="d-grid gap-2">
-          <%= f.submit "Update Invoice", class: "btn btn-primary btn-lg" %>
-          <%= link_to "Cancel", (local_assigns[:mobile_ui] ? admin_mobile_ui_show_invoice_path(@invoice) : admin_invoice_path(@invoice)), class: "btn btn-outline-secondary" %>
+    </div>
+  </div>
+
+  <!-- Invoice Line Items -->
+  <div class="card border-0 shadow-sm">
+    <div class="card-header bg-white border-0 py-3 d-flex justify-content-between align-items-center">
+      <h6 class="mb-0 text-dark">Invoice Line Items</h6>
+      <button type="button" class="btn btn-primary btn-sm" onclick="addNewLineItem()">
+        <i class="bi bi-plus-lg me-1"></i>Add Product
+      </button>
+    </div>
+    <div class="card-body">
+      <div id="line-items-container">
+        <% @invoice_items.each_with_index do |item, index| %>
+          <div class="line-item-row" data-index="<%= index %>">
+            <div class="row g-3 align-items-end">
+              <div class="col-12">
+                <label class="form-label">Product</label>
+                <select class="form-select product-select" onchange="updateProductPrice(this)">
+                  <option value="">Select Product...</option>
+                  <%= render 'admin/invoices/product_options', products: invoice_product_options, selected_key: invoice_option_key.call(item) %>
+                </select>
+                <input type="hidden" class="product-id-input" name="invoice[invoice_items_attributes][<%= index %>][product_id]" value="<%= item.product_id %>">
+              </div>
+              <div class="col-6 col-md-2">
+                <label class="form-label">Qty</label>
+                <input type="number"
+                       name="invoice[invoice_items_attributes][<%= index %>][quantity]"
+                       value="<%= item.quantity %>"
+                       min="0.5"
+                       step="0.5"
+                       class="form-control quantity-input"
+                       oninput="calculateLineTotal(this)"
+                       onchange="calculateLineTotal(this)"
+                       required>
+              </div>
+              <div class="col-6 col-md-3">
+                <label class="form-label">Price</label>
+                <div class="input-group">
+                  <span class="input-group-text">₹</span>
+                  <input type="number"
+                         name="invoice[invoice_items_attributes][<%= index %>][original_unit_price]"
+                         value="<%= (item.original_unit_price.presence || item.unit_price) %>"
+                         step="0.01"
+                         min="0"
+                         class="form-control list-price-input"
+                         oninput="applyLineDiscount(this)"
+                         required>
+                </div>
+              </div>
+              <div class="col-7 col-md-3 line-discount-col">
+                <label class="form-label">Discount</label>
+                <div class="input-group line-discount-group">
+                  <select name="invoice[invoice_items_attributes][<%= index %>][discount_type]" class="form-select discount-type-input" onchange="applyLineDiscount(this)">
+                    <option value="" <%= 'selected' if item.discount_type.to_s == '' %>>None</option>
+                    <option value="percentage" <%= 'selected' if item.discount_type.to_s == 'percentage' %>>%</option>
+                    <option value="fixed" <%= 'selected' if item.discount_type.to_s == 'fixed' %>>₹</option>
+                  </select>
+                  <input type="number"
+                         name="invoice[invoice_items_attributes][<%= index %>][discount_value]"
+                         value="<%= item.discount_value %>"
+                         step="0.01" min="0" placeholder="0"
+                         class="form-control discount-value-input"
+                         oninput="applyLineDiscount(this)">
+                </div>
+                <small class="line-net-hint">Net ₹<span class="net-price-display"><%= sprintf('%.2f', item.unit_price.to_f) %></span>/unit<span class="line-saving"></span></small>
+                <input type="hidden" name="invoice[invoice_items_attributes][<%= index %>][unit_price]" value="<%= item.unit_price %>" class="unit-price-input">
+              </div>
+              <div class="col-5 col-md-3">
+                <label class="form-label">Total</label>
+                <div class="input-group">
+                  <span class="input-group-text">₹</span>
+                  <input type="number"
+                         name="invoice[invoice_items_attributes][<%= index %>][total_amount]"
+                         value="<%= item.total_amount %>"
+                         step="0.01"
+                         class="form-control line-total"
+                         readonly>
+                </div>
+              </div>
+              <div class="col-12 col-md-1 text-end text-md-start">
+                <button type="button" class="btn btn-outline-danger btn-sm line-remove-btn" onclick="removeLineItem(this)" title="Remove Item">
+                  <i class="bi bi-trash"></i>
+                </button>
+              </div>
+            </div>
+            <div class="row mt-2">
+              <div class="col-12">
+                <input type="text"
+                       name="invoice[invoice_items_attributes][<%= index %>][description]"
+                       value="<%= item.description %>"
+                       class="form-control"
+                       placeholder="Item description (optional)">
+              </div>
+            </div>
+            <input type="hidden" name="invoice[invoice_items_attributes][<%= index %>][id]" value="<%= item.id %>">
+          </div>
+          <% unless index == @invoice_items.length - 1 %>
+            <hr class="my-3">
+          <% end %>
+        <% end %>
+
+        <!-- Template for new items (hidden) -->
+        <div id="line-item-template" style="display: none;">
+          <div class="line-item-row" data-index="">
+            <div class="row g-3 align-items-end">
+              <div class="col-12">
+                <label class="form-label">Product</label>
+                <select class="form-select product-select" onchange="updateProductPrice(this)">
+                  <option value="">Select Product...</option>
+                  <%= render 'admin/invoices/product_options', products: invoice_product_options, selected_key: nil %>
+                </select>
+                <input type="hidden" class="product-id-input" name="" value="">
+              </div>
+              <div class="col-6 col-md-2">
+                <label class="form-label">Qty</label>
+                <input type="number"
+                       name=""
+                       value="0.5"
+                       min="0.5"
+                       step="0.5"
+                       class="form-control quantity-input"
+                       oninput="calculateLineTotal(this)"
+                       onchange="calculateLineTotal(this)"
+                       required>
+              </div>
+              <div class="col-6 col-md-3">
+                <label class="form-label">Price</label>
+                <div class="input-group">
+                  <span class="input-group-text">₹</span>
+                  <input type="number"
+                         name=""
+                         value="0"
+                         step="0.01"
+                         min="0"
+                         class="form-control list-price-input"
+                         oninput="applyLineDiscount(this)"
+                         required>
+                </div>
+              </div>
+              <div class="col-7 col-md-3 line-discount-col">
+                <label class="form-label">Discount</label>
+                <div class="input-group line-discount-group">
+                  <select name="" class="form-select discount-type-input" onchange="applyLineDiscount(this)">
+                    <option value="" >None</option>
+                    <option value="percentage" >%</option>
+                    <option value="fixed" >₹</option>
+                  </select>
+                  <input type="number"
+                         name=""
+                         value=""
+                         step="0.01" min="0" placeholder="0"
+                         class="form-control discount-value-input"
+                         oninput="applyLineDiscount(this)">
+                </div>
+                <small class="line-net-hint">Net ₹<span class="net-price-display">0.00</span>/unit<span class="line-saving"></span></small>
+                <input type="hidden" name="" value="0" class="unit-price-input">
+              </div>
+              <div class="col-5 col-md-3">
+                <label class="form-label">Total</label>
+                <div class="input-group">
+                  <span class="input-group-text">₹</span>
+                  <input type="number"
+                         name=""
+                         value="0"
+                         step="0.01"
+                         class="form-control line-total"
+                         readonly>
+                </div>
+              </div>
+              <div class="col-12 col-md-1 text-end text-md-start">
+                <button type="button" class="btn btn-outline-danger btn-sm line-remove-btn" onclick="removeLineItem(this)" title="Remove Item">
+                  <i class="bi bi-trash"></i>
+                </button>
+              </div>
+            </div>
+            <div class="row mt-2">
+              <div class="col-12">
+                <input type="text"
+                       name=""
+                       class="form-control"
+                       placeholder="Item description (optional)">
+              </div>
+            </div>
+          </div>
         </div>
       </div>
+
+      <% if @invoice_items.empty? %>
+        <div id="no-items-message" class="text-center py-4 text-muted">
+          <i class="bi bi-plus-circle display-4 d-block mb-2"></i>
+          <p>No line items yet. Click "Add Product" to get started.</p>
+        </div>
+      <% end %>
+    </div>
+  </div>
+
+  <!-- Action Buttons -->
+  <div class="mt-4 mb-4">
+    <div class="d-grid gap-2 d-md-flex flex-md-row-reverse">
+      <%= f.submit "Update Invoice", class: "btn btn-primary btn-lg" %>
+      <%= link_to "Cancel", (local_assigns[:mobile_ui] ? admin_mobile_ui_show_invoice_path(@invoice) : admin_invoice_path(@invoice)), class: "btn btn-outline-secondary btn-lg" %>
     </div>
   </div>
 <% end %>
@@ -727,6 +729,13 @@ document.addEventListener('DOMContentLoaded', function() {
 </script>
 
 <style>
+/* The theme's wide field padding hid the numbers in these narrow boxes */
+.line-item-row .quantity-input,
+.line-item-row .input-group > .form-control,
+.line-item-row .input-group > .input-group-text { padding-left: .6rem; padding-right: .6rem; }
+.line-item-row .input-group { flex-wrap: nowrap; }
+.line-item-row .input-group > .form-control { min-width: 0; }
+
 /* ---------- Per-product discount ---------- */
 .line-discount-group .discount-type-input { flex: 0 0 4.6rem; width: 4.6rem; padding-left: .5rem; padding-right: 1.4rem; background-position: right .35rem center; font-weight: 600; }
 .line-discount-group .discount-value-input { min-width: 0; }

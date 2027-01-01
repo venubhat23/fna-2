@@ -178,7 +178,9 @@ class Admin::InvoicesController < Admin::ApplicationController
     end
 
     # Format response
-    @customers = available_customers.limit(200).map do |c|
+    # no_limit: the "All Customers" run needs everyone, not just the first 200 shown
+    available_customers = available_customers.limit(200) unless params[:no_limit].present?
+    @customers = available_customers.map do |c|
       {
         id: c.id,
         display_name: c.display_name,
