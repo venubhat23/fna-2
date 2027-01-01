@@ -5,11 +5,15 @@ class Admin::SubscriptionsController < Admin::ApplicationController
 
   LIST_STATE_PARAMS = %i[page status start_date end_date month customer_id delivery_person_id search].freeze
   PER_PAGE = 10
+  # First year offered in the month filter; every year from here to the current one is listed.
+  MONTH_FILTER_START_YEAR = 2026
 
   # See lib/local_ttl_cache.rb - Rails.cache is Solid Cache here (same remote Postgres
   # as the primary DB), so a Rails.cache "hit" still pays a network round trip. This
   # in-process cache turns the lookups below into plain hash reads.
   LOCAL_CACHE = LocalTtlCache.new
+
+  helper_method :month_filter_options, :month_filter_value
 
   def index
     # Stats, page rows and per-row summaries for this filter/page, from memory when
@@ -90,7 +94,7 @@ class Admin::SubscriptionsController < Admin::ApplicationController
       ]
     end
 
-    month_label = params[:month].present? ? Date::MONTHNAMES[params[:month].to_i] : nil
+    month_label = month_filter_range&.begin&.strftime('%B %Y')
     render_table_export(
       title: 'Subscriptions',
       filename: 'subscriptions',
@@ -805,18 +809,35 @@ class Admin::SubscriptionsController < Admin::ApplicationController
     end
   end
 
-  def filter_by_month(subscriptions)
-    if params[:month].present?
-      month_number = params[:month].to_i
-      current_year = Date.current.year
-      range_start = Date.new(current_year, month_number, 1)
-      range_end = range_start.end_of_month
+  # The month filter's date range, or nil when unset. Accepts "2026-12", or a bare month
+  # number ("7", used by the sidebar link and old bookmarks) meaning the current year.
+  # An invalid month raises rather than returning nil: complete_filtered uses this, and
+  # silently dropping the filter would complete every month's tasks.
+  def month_filter_range
+    return if params[:month].blank?
 
+    year, month = params[:month].to_s.match(/\A(?:(\d{4})-)?(\d{1,2})\z/)&.captures
+    range_start = Date.new((year || Date.current.year).to_i, month.to_i, 1)
+    range_start..range_start.end_of_month
+  end
+
+  def month_filter_value
+    month_filter_range&.begin&.strftime('%Y-%m')
+  end
+
+  def month_filter_options
+    (MONTH_FILTER_START_YEAR..Date.current.year).flat_map do |year|
+      (1..12).map { |month| ["#{Date::MONTHNAMES[month]} #{year}", format('%d-%02d', year, month)] }
+    end
+  end
+
+  def filter_by_month(subscriptions)
+    if (range = month_filter_range)
       # Range comparison on delivery_date can use the existing index; EXTRACT() on the
       # column cannot. Subquery avoids the joins(...).distinct row-multiplication (a
       # subscription with N tasks in the month produced N duplicate joined rows before).
       subscriptions.where(
-        id: MilkDeliveryTask.where(delivery_date: range_start..range_end).select(:subscription_id)
+        id: MilkDeliveryTask.where(delivery_date: range).select(:subscription_id)
       )
     else
       subscriptions
@@ -837,9 +858,8 @@ class Admin::SubscriptionsController < Admin::ApplicationController
       # With a month filter too, the same task must match both, so a subscription only
       # shows when this delivery person delivers it in that month (matches the invoice
       # "Customers by Delivery Person" list).
-      if params[:month].present?
-        range_start = Date.new(Date.current.year, params[:month].to_i, 1)
-        tasks = tasks.where(delivery_date: range_start..range_start.end_of_month)
+      if (range = month_filter_range)
+        tasks = tasks.where(delivery_date: range)
       end
       subscriptions.where(id: tasks.select(:subscription_id))
     else
@@ -1072,9 +1092,8 @@ class Admin::SubscriptionsController < Admin::ApplicationController
   # view doesn't touch other months or other delivery people's tasks.
   def complete_filtered_scope
     tasks = MilkDeliveryTask.where(status: %w[pending assigned], subscription_id: filtered_subscriptions_scope.select(:id))
-    if params[:month].present?
-      range_start = Date.new(Date.current.year, params[:month].to_i, 1)
-      tasks = tasks.where(delivery_date: range_start..range_start.end_of_month)
+    if (range = month_filter_range)
+      tasks = tasks.where(delivery_date: range)
     end
     tasks = tasks.where(delivery_person_id: params[:delivery_person_id]) if params[:delivery_person_id].present?
     tasks

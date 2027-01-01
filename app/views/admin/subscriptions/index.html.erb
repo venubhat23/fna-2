@@ -373,21 +373,7 @@
 
           <!-- Month Filter -->
           <%= form.select :month,
-              options_for_select([
-                ['All Months', ''],
-                ["January #{Date.current.year}", '1'],
-                ["February #{Date.current.year}", '2'],
-                ["March #{Date.current.year}", '3'],
-                ["April #{Date.current.year}", '4'],
-                ["May #{Date.current.year}", '5'],
-                ["June #{Date.current.year}", '6'],
-                ["July #{Date.current.year}", '7'],
-                ["August #{Date.current.year}", '8'],
-                ["September #{Date.current.year}", '9'],
-                ["October #{Date.current.year}", '10'],
-                ["November #{Date.current.year}", '11'],
-                ["December #{Date.current.year}", '12']
-              ], params[:month]),
+              options_for_select([['All Months', '']] + month_filter_options, month_filter_value),
               {},
               {
                 class: "form-select select2",
