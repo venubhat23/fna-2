@@ -198,7 +198,7 @@
                   <input type="number"
                          name="invoice[invoice_items_attributes][<%= index %>][original_unit_price]"
                          value="<%= (item.original_unit_price.presence || item.unit_price) %>"
-                         step="0.01"
+                         step="any"
                          min="0"
                          class="form-control list-price-input"
                          oninput="applyLineDiscount(this)"
@@ -288,7 +288,7 @@
                   <input type="number"
                          name=""
                          value="0"
-                         step="0.01"
+                         step="any"
                          min="0"
                          class="form-control list-price-input"
                          oninput="applyLineDiscount(this)"
@@ -748,9 +748,15 @@ document.addEventListener('DOMContentLoaded', function() {
 .line-item-row.has-line-discount .discount-type-input,
 .line-item-row.has-line-discount .discount-value-input { border-color: #34d399; background-color: #ecfdf5; }
 .line-item-row.has-line-discount .line-total { color: #047857; font-weight: 700; }
-.line-item-row input[type="number"]::-webkit-outer-spin-button,
-.line-item-row input[type="number"]::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
-.line-item-row input[type="number"] { -moz-appearance: textfield; appearance: textfield; }
+/* Up/down arrows only on Qty (±0.5) and Price (±₹1, via step="any"); always visible, not just on hover */
+.line-item-row .discount-value-input::-webkit-outer-spin-button,
+.line-item-row .discount-value-input::-webkit-inner-spin-button,
+.line-item-row .line-total::-webkit-outer-spin-button,
+.line-item-row .line-total::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+.line-item-row .discount-value-input,
+.line-item-row .line-total { -moz-appearance: textfield; appearance: textfield; }
+.line-item-row .quantity-input::-webkit-inner-spin-button,
+.line-item-row .list-price-input::-webkit-inner-spin-button { opacity: 1; cursor: pointer; }
 
 /* ---------- Product picker (Select2) ---------- */
 .line-item-row .select2-container--bootstrap-5 .select2-selection.ps-selection { min-height: 42px; border-radius: 10px; border-color: #dbe2ea; display: flex; align-items: center; }
